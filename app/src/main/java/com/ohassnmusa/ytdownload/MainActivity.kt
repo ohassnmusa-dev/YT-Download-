@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import com.yausername.youtubedl_android.mapper.VideoFormat
@@ -61,9 +62,24 @@ private fun YTDownloadScreen() {
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var progressLine by remember { mutableStateOf("") }
+    var engineReady by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        try {
+            withContext(Dispatchers.IO) {
+                YoutubeDL.getInstance().init(context.applicationContext)
+                FFmpeg.getInstance().init(context.applicationContext)
+            }
+            engineReady = true
+            status = "محرك التنزيل جاهز. ألصق رابط فيديو YouTube."
+        } catch (e: Exception) {
+            status = "تعذر تهيئة محرك التنزيل: ${friendlyError(e)}"
+        }
+    }
 
     fun inspectVideo() {
         val cleanUrl = url.trim()
+        if (!engineReady) { status = "محرك التنزيل لا يزال قيد التهيئة أو تعذر تشغيله."; return }
         if (!(cleanUrl.contains("youtube.com") || cleanUrl.contains("youtu.be"))) {
             status = "يرجى إدخال رابط YouTube صحيح."
             return
