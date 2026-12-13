@@ -1,22 +1,31 @@
 package com.ohassnmusa.ytdownload
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,6 +44,7 @@ private val Background = Color(0xFF080C09)
 private val SurfaceDark = Color(0xFF151E18)
 private val Emerald = Color(0xFF00C781)
 private val Muted = Color(0xFFA5B2AA)
+private const val DOWNLOAD_PROCESS_ID = "yt-download-active"
 
 private data class QualityChoice(
     val height: Int,
@@ -42,6 +52,8 @@ private data class QualityChoice(
     val formatSelector: String,
     val estimatedBytes: Long
 )
+
+private data class DownloadedFile(val file: File)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,17 +64,32 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun YTDownloadScreen() {
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var page by remember { mutableStateOf("home") }
     var url by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("ألصق رابط فيديو YouTube للبدء") }
     var video by remember { mutableStateOf<VideoInfo?>(null) }
     var choices by remember { mutableStateOf<List<QualityChoice>>(emptyList()) }
-    var selected by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var progressLine by remember { mutableStateOf("") }
     var engineReady by remember { mutableStateOf(false) }
+    var engineVersion by remember { mutableStateOf("جارٍ التحقق...") }
+    var files by remember { mutableStateOf<List<DownloadedFile>>(emptyList()) }
+    var updating by remember { mutableStateOf(false) }
+
+    fun downloadFolder(): File = File(
+        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+        "YT Download"
+    )
+
+    fun refreshFiles() {
+        files = downloadFolder().listFiles()
+            ?.filter { it.isFile && it.length() > 0L }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { DownloadedFile(it) } ?: emptyList()
+    }
 
     LaunchedEffect(Unit) {
         try {
@@ -71,37 +98,39 @@ private fun YTDownloadScreen() {
                 FFmpeg.getInstance().init(context.applicationContext)
             }
             engineReady = true
+            engineVersion = withContext(Dispatchers.IO) {
+                YoutubeDL.getInstance().versionName(context.applicationContext) ?: "متاح"
+            }
             status = "محرك التنزيل جاهز. ألصق رابط فيديو YouTube."
+            refreshFiles()
         } catch (e: Exception) {
             status = "تعذر تهيئة محرك التنزيل: ${friendlyError(e)}"
+            engineVersion = "غير جاهز"
         }
     }
 
     fun inspectVideo() {
         val cleanUrl = url.trim()
+        val host = runCatching { Uri.parse(cleanUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
         if (!engineReady) { status = "محرك التنزيل لا يزال قيد التهيئة أو تعذر تشغيله."; return }
-        if (!(cleanUrl.contains("youtube.com") || cleanUrl.contains("youtu.be"))) {
+        if (host !in setOf("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com")) {
             status = "يرجى إدخال رابط YouTube صحيح."
             return
         }
         busy = true
         video = null
         choices = emptyList()
-        selected = null
         status = "جارٍ فحص الفيديو واستخراج التنسيقات..."
         scope.launch {
             try {
-                val info = withContext(Dispatchers.IO) {
-                    YoutubeDL.getInstance().getInfo(cleanUrl)
-                }
+                val info = withContext(Dispatchers.IO) { YoutubeDL.getInstance().getInfo(cleanUrl) }
                 val found = buildSmallestChoices(info)
                 video = info
                 choices = found
-                selected = found.firstOrNull()?.height
                 status = if (found.isEmpty()) {
-                    "لم نعثر على دقات قابلة للتنزيل بحجم معروف."
+                    "لم نعثر على دقات يمكن تحديد حجمها. قد تكون بيانات الحجم غير متاحة لهذا الفيديو."
                 } else {
-                    "تم العثور على ${found.size} دقة متاحة."
+                    "تم العثور على ${found.size} دقة متاحة. اختر الدقة ثم اضغط تنزيل."
                 }
             } catch (e: Exception) {
                 status = "تعذر فحص الفيديو: ${friendlyError(e)}"
@@ -113,111 +142,227 @@ private fun YTDownloadScreen() {
 
     fun startDownload(choice: QualityChoice) {
         val info = video ?: return
+        if (busy) return
         busy = true
         progress = 0f
         progressLine = "بدء التنزيل..."
         status = "جارٍ تنزيل ${choice.label}..."
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
-                    val folder = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "YT Download")
+                val outputFolder = withContext(Dispatchers.IO) {
+                    val folder = downloadFolder()
                     if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
-                    val safeTitle = (info.title ?: "video").replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                    val safeTitle = (info.title ?: "video")
+                        .replace(Regex("[\\\\/:*?\\"<>|]"), "_")
+                        .take(120)
                     val request = YoutubeDLRequest(info.webpageUrl ?: url.trim())
                     request.addOption("-f", choice.formatSelector)
                     request.addOption("-o", File(folder, "$safeTitle.%(ext)s").absolutePath)
                     request.addOption("--no-mtime")
                     request.addOption("--newline")
                     request.addOption("--no-playlist")
-                    YoutubeDL.getInstance().execute(request, "download-${choice.height}") { pct, _, line ->
-                        progress = pct.coerceIn(0f, 100f)
-                        progressLine = line.take(180)
+                    request.addOption("--windows-filenames")
+                    YoutubeDL.getInstance().execute(request, DOWNLOAD_PROCESS_ID) { pct, eta, line ->
+                        scope.launch {
+                            progress = pct.coerceIn(0f, 100f)
+                            progressLine = if (eta > 0) "${line.take(130)} • متبقٍ نحو ${eta}ث" else line.take(160)
+                        }
                     }
-                    folder.absolutePath
+                    folder
                 }
                 progress = 100f
-                status = "اكتمل التنزيل. مكان الملف: $result"
+                status = "اكتمل التنزيل بنجاح."
+                refreshFiles()
+                page = "downloads"
             } catch (e: Exception) {
-                status = "فشل التنزيل: ${friendlyError(e)}"
+                status = if (e.message?.contains("Canceled", true) == true) "تم إلغاء التنزيل." else "فشل التنزيل: ${friendlyError(e)}"
             } finally {
                 busy = false
             }
         }
     }
 
+    fun cancelDownload() {
+        scope.launch(Dispatchers.IO) {
+            YoutubeDL.getInstance().destroyProcessById(DOWNLOAD_PROCESS_ID)
+        }
+        status = "جارٍ إيقاف التنزيل..."
+    }
+
+    fun updateEngine() {
+        if (!engineReady || updating) return
+        updating = true
+        status = "جارٍ تحديث yt-dlp..."
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
+                }
+                engineVersion = withContext(Dispatchers.IO) {
+                    YoutubeDL.getInstance().versionName(context.applicationContext) ?: "محدّث"
+                }
+                status = when (result) {
+                    YoutubeDL.UpdateStatus.DONE -> "تم تحديث محرك yt-dlp."
+                    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "المحرك محدث بالفعل."
+                    else -> "انتهى فحص التحديث."
+                }
+            } catch (e: Exception) {
+                status = "تعذر تحديث المحرك: ${friendlyError(e)}"
+            } finally {
+                updating = false
+            }
+        }
+    }
+
     MaterialTheme(colorScheme = darkColorScheme(primary = Emerald, background = Background, surface = SurfaceDark)) {
         Surface(Modifier.fillMaxSize(), color = Background) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(48.dp).background(Emerald, RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(46.dp).background(Emerald, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.Download, null, tint = Background)
                     }
                     Spacer(Modifier.width(12.dp))
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = Color.White)
-                        Text("تنزيل الفيديوهات بسهولة", color = Muted, fontSize = 12.sp)
+                        Text("Video downloader", color = Muted, fontSize = 12.sp)
                     }
+                    Text("1.2.0", color = Emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
-                Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark), shape = RoundedCornerShape(22.dp)) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("رابط الفيديو", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        OutlinedTextField(
-                            value = url, onValueChange = { url = it }, modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("https://youtube.com/watch?v=...") },
-                            leadingIcon = { Icon(Icons.Default.Link, null, tint = Emerald) },
-                            singleLine = true, shape = RoundedCornerShape(14.dp)
-                        )
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("home" to "الرئيسية", "downloads" to "التنزيلات", "settings" to "الإعدادات").forEach { (key, label) ->
                         Button(
-                            onClick = { inspectVideo() },
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth().height(52.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald),
-                            shape = RoundedCornerShape(14.dp)
-                        ) { Text(if (busy) "يرجى الانتظار..." else "فحص الرابط", color = Background, fontWeight = FontWeight.Bold) }
-                        Text(status, color = Muted, fontSize = 13.sp)
+                            onClick = { page = key; if (key == "downloads") refreshFiles() },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (page == key) Emerald else SurfaceDark),
+                            contentPadding = PaddingValues(vertical = 10.dp)
+                        ) { Text(label, color = if (page == key) Background else Color.White, fontSize = 12.sp) }
                     }
                 }
-                video?.let { info ->
-                    Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark), shape = RoundedCornerShape(18.dp)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(info.title ?: "فيديو YouTube", color = Color.White, fontWeight = FontWeight.Bold)
-                            Text("القناة: ${info.uploader ?: "غير معروفة"}", color = Muted, fontSize = 12.sp)
-                            Text("المدة: ${formatDuration(info.duration)}", color = Muted, fontSize = 12.sp)
-                        }
-                    }
-                }
-                if (choices.isNotEmpty()) {
-                    Text("الجودات المتاحة — أصغر حجم أصلي", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("يتم اختيار أقل حجم معروف لكل دقة. لا يعاد ضغط الفيديو؛ وقد يختلف الحجم النهائي قليلاً بعد دمج الصوت.", color = Muted, fontSize = 12.sp)
-                    choices.forEach { choice ->
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .background(if (selected == choice.height) Color(0xFF183D2C) else SurfaceDark, RoundedCornerShape(14.dp))
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(choice.label, color = Color.White, fontWeight = FontWeight.Bold)
-                                Text(formatSize(choice.estimatedBytes), color = Muted, fontSize = 12.sp)
+                when (page) {
+                    "home" -> Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark), shape = RoundedCornerShape(22.dp)) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("تنزيل فيديو", fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                                OutlinedTextField(
+                                    value = url, onValueChange = { url = it }, modifier = Modifier.fillMaxWidth(),
+                                    placeholder = { Text("ألصق رابط YouTube هنا") },
+                                    leadingIcon = { Icon(Icons.Default.Link, null, tint = Emerald) },
+                                    singleLine = true, shape = RoundedCornerShape(14.dp)
+                                )
+                                Button(
+                                    onClick = { inspectVideo() }, enabled = !busy && engineReady,
+                                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) { Text(if (busy) "يرجى الانتظار..." else "فحص الرابط", color = Background, fontWeight = FontWeight.Bold) }
+                                Text(status, color = Muted, fontSize = 12.sp)
                             }
-                            RadioButton(selected == choice.height, onClick = { selected = choice.height }, colors = RadioButtonDefaults.colors(selectedColor = Emerald))
-                            Button(
-                                onClick = { startDownload(choice) },
-                                enabled = !busy,
-                                colors = ButtonDefaults.buttonColors(containerColor = Emerald)
-                            ) { Text("تنزيل", color = Background) }
+                        }
+                        video?.let { info ->
+                            Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark), shape = RoundedCornerShape(18.dp)) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(info.title ?: "فيديو YouTube", color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text("القناة: ${info.uploader ?: "غير معروفة"}", color = Muted, fontSize = 12.sp)
+                                    Text("المدة: ${formatDuration(info.duration)}", color = Muted, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        if (choices.isNotEmpty()) {
+                            Text("الجودات المتاحة — أصغر حجم أصلي", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text("يُختار أصغر حجم معلَن لكل دقة، دون إعادة ضغط الفيديو. قد يختلف الحجم النهائي قليلًا بعد دمج الصوت.", color = Muted, fontSize = 12.sp)
+                            choices.forEach { choice ->
+                                Row(
+                                    Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(14.dp)).padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(choice.label, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text(formatSize(choice.estimatedBytes), color = Muted, fontSize = 12.sp)
+                                    }
+                                    Button(
+                                        onClick = { startDownload(choice) }, enabled = !busy,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald)
+                                    ) { Text("تنزيل", color = Background) }
+                                }
+                            }
+                        }
+                        if (busy) {
+                            LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth(), color = Emerald)
+                            Text("${progress.toInt()}%  ${progressLine}", color = Muted, fontSize = 11.sp)
+                            OutlinedButton(onClick = { cancelDownload() }, modifier = Modifier.fillMaxWidth()) {
+                                Text("إلغاء التنزيل", color = Color(0xFFFF7777))
+                            }
+                        }
+                    }
+                    "downloads" -> Column(Modifier.weight(1f).padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("ملفاتي", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { refreshFiles() }) { Icon(Icons.Default.Refresh, "تحديث", tint = Emerald) }
+                        }
+                        Text("المجلد: Android/data/com.ohassnmusa.ytdownload/files/Download/YT Download", color = Muted, fontSize = 11.sp)
+                        if (files.isEmpty()) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("لا توجد تنزيلات بعد", color = Muted)
+                            }
+                        } else {
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
+                                items(files, key = { it.file.absolutePath }) { item ->
+                                    Row(
+                                        Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(14.dp)).padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(item.file.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                            Text(formatSize(item.file.length()), color = Muted, fontSize = 11.sp)
+                                        }
+                                        IconButton(onClick = {
+                                            val send = Intent(Intent.ACTION_SEND).apply {
+                                                type = "*/*"
+                                                putExtra(Intent.EXTRA_STREAM, Uri.fromFile(item.file))
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            runCatching { context.startActivity(Intent.createChooser(send, "مشاركة الملف")) }
+                                        }) { Icon(Icons.Default.Share, "مشاركة", tint = Emerald) }
+                                        IconButton(onClick = {
+                                            item.file.delete()
+                                            refreshFiles()
+                                        }) { Icon(Icons.Default.Delete, "حذف", tint = Color(0xFFFF7777)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text("الإعدادات", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("محرك التنزيل", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("yt-dlp: $engineVersion", color = Muted, fontSize = 12.sp)
+                                Button(onClick = { updateEngine() }, enabled = engineReady && !updating, colors = ButtonDefaults.buttonColors(containerColor = Emerald)) {
+                                    Text(if (updating) "جارٍ التحديث..." else "تحديث yt-dlp", color = Background)
+                                }
+                                Text("يحتوي المحرك على QuickJS مدمجًا لتشغيل JavaScript المطلوب لبعض منصات الفيديو.", color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("حول التطبيق", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("YT Download • الإصدار 1.2.0", color = Muted, fontSize = 12.sp)
+                                Text("تطبيق تنزيل يعتمد على yt-dlp وFFmpeg. قد تتعذر بعض الفيديوهات بسبب قيود المنصة أو تسجيل الدخول أو حماية المحتوى.", color = Muted, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
-                if (busy && progress > 0f) {
-                    LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth(), color = Emerald)
-                    Text("${progress.toInt()}%  $progressLine", color = Muted, fontSize = 12.sp)
-                }
-                Text("YT Download • 1.1.0", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
@@ -231,19 +376,21 @@ private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
     val smallestAudio = audioFormats.minByOrNull { formatSizeBytes(it) }
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
-        val candidates = mutableListOf<QualityChoice>()
-        formats.filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() }
-            .forEach { format ->
-                val videoSize = formatSizeBytes(format)
-                if (videoSize <= 0) return@forEach
-                val hasAudio = format.acodec != null && format.acodec != "none"
-                if (hasAudio) {
-                    candidates += QualityChoice(height, "${height}p", format.formatId!!, videoSize)
-                } else if (smallestAudio != null) {
-                    val audioSize = formatSizeBytes(smallestAudio)
-                    candidates += QualityChoice(height, "${height}p", "${format.formatId}+${smallestAudio.formatId}", videoSize + audioSize)
-                }
+        val candidates = formats.filter {
+            it.height == height && it.vcodec != null && it.vcodec != "none" &&
+                !it.formatId.isNullOrBlank() && formatSizeBytes(it) > 0
+        }.mapNotNull { format ->
+            val videoSize = formatSizeBytes(format)
+            val hasAudio = format.acodec != null && format.acodec != "none"
+            when {
+                hasAudio -> QualityChoice(height, "${height}p", format.formatId!!, videoSize)
+                smallestAudio != null -> QualityChoice(
+                    height, "${height}p", "${format.formatId}+${smallestAudio.formatId}",
+                    videoSize + formatSizeBytes(smallestAudio)
+                )
+                else -> null
             }
+        }
         candidates.minByOrNull { it.estimatedBytes }?.let { result += it }
     }
     return result
