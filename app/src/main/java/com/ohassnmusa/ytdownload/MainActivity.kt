@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -325,7 +326,7 @@ private fun YTDownloadScreen() {
                                         IconButton(onClick = {
                                             val send = Intent(Intent.ACTION_SEND).apply {
                                                 type = "*/*"
-                                                putExtra(Intent.EXTRA_STREAM, Uri.fromFile(item.file))
+                                                putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(context, context.packageName + ".fileprovider", item.file))
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
                                             runCatching { context.startActivity(Intent.createChooser(send, "مشاركة الملف")) }
