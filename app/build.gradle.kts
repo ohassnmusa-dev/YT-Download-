@@ -16,7 +16,7 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
-    compileOptions {
+    splits {\n        abi {\n            isEnable = true\n            reset()\n            include("arm64-v8a", "armeabi-v7a")\n            isUniversalApk = false\n        }\n    }\n    compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
