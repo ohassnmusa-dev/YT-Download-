@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n    <external-files-path name="app_downloads" path="Download/YT Download/" />\n    <files-path name="internal_downloads" path="YT Download/" />\n</paths>\n
