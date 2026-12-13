@@ -153,7 +153,7 @@ private fun YTDownloadScreen() {
                     val folder = downloadFolder()
                     if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
                     val safeTitle = (info.title ?: "video")
-                        .replace(Regex("[\\\\/:*?\\"<>|]"), "_")
+                        .replace(Regex("""[\\\\/:*?"<>|]"""), "_")
                         .take(120)
                     val request = YoutubeDLRequest(info.webpageUrl ?: url.trim())
                     request.addOption("-f", choice.formatSelector)
