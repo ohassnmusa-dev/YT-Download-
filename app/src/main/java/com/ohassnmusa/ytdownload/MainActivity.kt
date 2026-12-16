@@ -436,10 +436,12 @@ private fun YTDownloadScreen() {
                         }
                     }
                     "files" -> {
-                        val videoFiles = files.filter { it.file.extension.lowercase(Locale.ROOT) in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp") }
-                        val audioFiles = files.filter { it.file.extension.lowercase(Locale.ROOT) in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac") }
+                        val videoFiles = files.filter { it.mediaKind == "video" || it.file.extension.lowercase(Locale.ROOT) in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp") }
+                        val audioFiles = files.filter { it.mediaKind == "audio" || it.file.extension.lowercase(Locale.ROOT) in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac") }
                         val visibleFiles = if (fileSection == "video") videoFiles else audioFiles
                         Column(Modifier.weight(1f).padding(16.dp)) {
+                            val hasMediaPermission = if (android.os.Build.VERSION.SDK_INT >= 33) context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED || context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED else context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            if (!hasMediaPermission) Button(onClick = { requestMediaAccess() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("السماح بعرض ملفات الهاتف", "Allow access to device media")) }
                             Text(tr("ملفاتي", "My files"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("video" to tr("الفيديو", "Videos"), "audio" to tr("الصوت", "Audio")).forEach { (key, label) ->
@@ -452,13 +454,13 @@ private fun YTDownloadScreen() {
                             } else {
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
                                     items(visibleFiles, key = { it.file.absolutePath }) { item ->
-                                        Row(Modifier.fillMaxWidth().background(panelColor, RoundedCornerShape(14.dp)).clickable { selectedMedia = item.file; page = "player" }.padding(12.dp),
+                                        Row(Modifier.fillMaxWidth().background(panelColor, RoundedCornerShape(14.dp)).clickable { selectedMedia = item; page = "player" }.padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically) {
                                             Icon(if (fileSection == "video") Icons.Default.Download else Icons.Default.Share, null, tint = accent)
                                             Spacer(Modifier.width(10.dp))
                                             Column(Modifier.weight(1f)) {
-                                                Text(item.file.name, color = foreground, maxLines = 2, fontWeight = FontWeight.SemiBold)
-                                                Text(formatSize(item.file.length()), color = mutedText, fontSize = 11.sp)
+                                                Text(item.displayName, color = foreground, maxLines = 2, fontWeight = FontWeight.SemiBold)
+                                                Text(formatSize(item.sizeBytes), color = mutedText, fontSize = 11.sp)
                                             }
                                             Text(tr("تشغيل", "Play"), color = accent, fontSize = 12.sp)
                                         }
@@ -469,13 +471,13 @@ private fun YTDownloadScreen() {
                     }
                     "player" -> {
                         Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(selectedMedia?.name ?: tr("المشغل", "Player"), color = foreground, fontWeight = FontWeight.Bold)
+                            Text(selectedMedia?.displayName ?: tr("المشغل", "Player"), color = foreground, fontWeight = FontWeight.Bold)
                             val mediaFile = selectedMedia
-                            if (mediaFile != null) {
+                            if (mediaFile != null && mediaFile.mediaKind != "audio") {
                                 AndroidView(factory = { ctx ->
                                     VideoView(ctx).apply {
                                         setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
-                                        setVideoURI(Uri.fromFile(mediaFile))
+                                        setVideoURI(mediaFile.uri)
                                         setOnPreparedListener { it.start() }
                                     }
                                 }, modifier = Modifier.fillMaxWidth().weight(1f))
