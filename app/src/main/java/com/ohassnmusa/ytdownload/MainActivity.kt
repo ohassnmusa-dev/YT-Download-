@@ -1,6 +1,10 @@
 package com.ohassnmusa.ytdownload
 
 import android.content.Intent
+import android.provider.MediaStore
+import android.media.MediaPlayer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -63,7 +67,7 @@ private data class QualityChoice(
     val estimatedBytes: Long
 )
 
-private data class DownloadedFile(val file: File)
+private data class DownloadedFile(val file: File, val uri: Uri = Uri.fromFile(file), val displayName: String = file.name, val sizeBytes: Long = file.length(), val mediaKind: String = "file")
 
 private class DownloadTask(
     val id: String, val title: String, val thumbnail: String?, val sourceUrl: String,
@@ -101,7 +105,9 @@ private fun YTDownloadScreen() {
     val downloadJobs = remember { mutableMapOf<String, Job>() }
     val downloadSemaphore = remember { Semaphore(2) }
     var fileSection by remember { mutableStateOf("video") }
-    var selectedMedia by remember { mutableStateOf<File?>(null) }
+    var selectedMedia by remember { mutableStateOf<DownloadedFile?>(null) }
+    var audioIsPlaying by remember { mutableStateOf(false) }
+    val audioPlayer = remember { mutableStateOf<MediaPlayer?>(null) }
     var updating by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
     var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "emerald") ?: "emerald") }
