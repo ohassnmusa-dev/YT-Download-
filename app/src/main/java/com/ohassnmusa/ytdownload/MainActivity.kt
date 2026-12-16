@@ -82,6 +82,8 @@ private fun YTDownloadScreen() {
     val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
     var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "emerald") ?: "emerald") }
     var buttonColor by remember { mutableStateOf(prefs.getString("button_color", "green") ?: "green") }
+    var language by remember { mutableStateOf(prefs.getString("language", "ar") ?: "ar") }
+    fun tr(ar: String, en: String) = if (language == "ar") ar else en
     val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
     val pageBackground = if (selectedTheme == "light") Color(0xFFF3F7F4) else when (selectedTheme) { "ocean" -> Color(0xFF071321); "purple" -> Color(0xFF130D1D); else -> Background }
     val panelColor = if (selectedTheme == "light") Color.White else when (selectedTheme) { "ocean" -> Color(0xFF10263D); "purple" -> Color(0xFF251936); else -> SurfaceDark }
@@ -240,10 +242,11 @@ private fun YTDownloadScreen() {
                         Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = Color.White)
                         Text("Video downloader", color = mutedText, fontSize = 12.sp)
                     }
+                    TextButton(onClick = { language = if (language == "ar") "en" else "ar"; prefs.edit().putString("language", language).apply() }) { Text(if (language == "ar") "EN" else "عربي", color = accent, fontWeight = FontWeight.Bold) }
                     Text("1.2.0", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("home" to "الرئيسية", "downloads" to "التنزيلات", "settings" to "الإعدادات").forEach { (key, label) ->
+                    listOf("home" to tr("الرئيسية", "Home"), "downloads" to tr("التنزيلات", "Downloads"), "settings" to tr("الإعدادات", "Settings")).forEach { (key, label) ->
                         Button(
                             onClick = { page = key; if (key == "downloads") refreshFiles() },
                             modifier = Modifier.weight(1f),
@@ -386,8 +389,9 @@ private fun YTDownloadScreen() {
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("حول التطبيق", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("YT Download • الإصدار 1.2.0", color = Muted, fontSize = 12.sp)
+                                Text("Developer: osama hassan musa", color = Muted, fontSize = 12.sp)
                                 Text("تطبيق تنزيل يعتمد على yt-dlp وFFmpeg. قد تتعذر بعض الفيديوهات بسبب قيود المنصة أو تسجيل الدخول أو حماية المحتوى.", color = Muted, fontSize = 12.sp)
                             }
                         }
