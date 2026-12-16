@@ -175,6 +175,52 @@ private fun YTDownloadScreen() {
         val permissions = if (android.os.Build.VERSION.SDK_INT >= 33) arrayOf(android.Manifest.permission.READ_MEDIA_VIDEO, android.Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
         mediaPermissionLauncher.launch(permissions)
     }
+    fun convertSelectedVideoToM4a() {
+        val inputUri = conversionInput ?: return
+        if (conversionBusy) return
+        conversionBusy = true
+        conversionStatus = tr("جارٍ استخراج الصوت...", "Extracting audio...")
+        scope.launch {
+            try {
+                val output = withContext(Dispatchers.IO) {
+                    val folder = downloadFolder()
+                    if (!folder.exists() && !folder.mkdirs()) error("Cannot create output folder")
+                    val target = File(folder, "Audio-${System.currentTimeMillis()}.m4a")
+                    val extractor = MediaExtractor()
+                    var muxer: MediaMuxer? = null
+                    try {
+                        extractor.setDataSource(context, inputUri, null)
+                        val audioTrack = (0 until extractor.trackCount).firstOrNull { index -> extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: error("No audio track found")
+                        val format = extractor.getTrackFormat(audioTrack)
+                        val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
+                        if (mime != MediaFormat.MIMETYPE_AUDIO_AAC) error("This version supports AAC audio tracks for M4A output")
+                        muxer = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                        val outputTrack = muxer.addTrack(format)
+                        extractor.selectTrack(audioTrack)
+                        muxer.start()
+                        val buffer = java.nio.ByteBuffer.allocate(1024 * 1024)
+                        val info = MediaCodec.BufferInfo()
+                        while (true) {
+                            buffer.clear()
+                            val size = extractor.readSampleData(buffer, 0)
+                            if (size < 0) break
+                            info.offset = 0
+                            info.size = size
+                            info.presentationTimeUs = extractor.sampleTime
+                            info.flags = extractor.sampleFlags
+                            muxer.writeSampleData(outputTrack, buffer, info)
+                            extractor.advance()
+                        }
+                        target
+                    } catch (e: Exception) { target.delete(); throw e }
+                    finally { runCatching { muxer?.stop() }; runCatching { muxer?.release() }; extractor.release() }
+                }
+                conversionStatus = tr("تم حفظ الصوت: ", "Audio saved: ") + output.name
+                refreshFiles()
+            } catch (e: Exception) { conversionStatus = tr("تعذر التحويل: ", "Conversion failed: ") + friendlyError(e) }
+            finally { conversionBusy = false }
+        }
+    }
     LaunchedEffect(Unit) {
         try {
             withContext(Dispatchers.IO) {
