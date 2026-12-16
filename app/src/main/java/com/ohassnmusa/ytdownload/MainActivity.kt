@@ -375,12 +375,12 @@ private fun YTDownloadScreen() {
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(46.dp).background(Emerald, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Download, null, tint = Background)
+                    Box(Modifier.size(46.dp).background(accent, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Download, null, tint = Color.White)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = Color.White)
+                        Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = foreground)
                         Text(tr("تنزيل الفيديوهات", "Video downloader"), color = mutedText, fontSize = 12.sp)
                     }
                     TextButton(onClick = { language = if (language == "ar") "en" else "ar"; prefs.edit().putString("language", language).apply() }) { Text(if (language == "ar") "EN" else "عربي", color = accent, fontWeight = FontWeight.Bold) }
@@ -416,7 +416,7 @@ private fun YTDownloadScreen() {
                                     colors = ButtonDefaults.buttonColors(containerColor = buttonAccent),
                                     shape = RoundedCornerShape(14.dp)
                                 ) { Text(if (busy) tr("يرجى الانتظار...", "Please wait...") else tr("فحص الرابط", "Inspect link"), color = Color.White, fontWeight = FontWeight.Bold) }
-                                Text(status, color = Muted, fontSize = 12.sp)
+                                Text(status, color = mutedText, fontSize = 12.sp)
                             }
                         }
                         video?.let { info ->
@@ -439,8 +439,8 @@ private fun YTDownloadScreen() {
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(choice.label, color = Color.White, fontWeight = FontWeight.Bold)
-                                        Text(formatSize(choice.estimatedBytes), color = Muted, fontSize = 12.sp)
+                                        Text(choice.label, color = foreground, fontWeight = FontWeight.Bold)
+                                        Text(formatSize(choice.estimatedBytes), color = mutedText, fontSize = 12.sp)
                                     }
                                     Button(
                                         onClick = { startDownload(choice) }, enabled = !busy,
@@ -543,7 +543,7 @@ private fun YTDownloadScreen() {
                                     OutlinedButton(onClick = { videoViewRef?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)) } }) { Text("-10s") }
                                     Button(onClick = { videoViewRef?.let { if (it.isPlaying) { it.pause(); videoIsPlaying = false } else { it.start(); videoIsPlaying = true } } }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(if (videoIsPlaying) tr("إيقاف مؤقت", "Pause") else tr("تشغيل", "Play")) }
                                     OutlinedButton(onClick = { videoViewRef?.let { it.seekTo(it.currentPosition + 10000) } }) { Text("+10s") }
-                                    OutlinedButton(onClick = { videoSpeed = if (videoSpeed >= 2f) 1f else videoSpeed + 0.25f; runCatching { activeVideoPlayer?.playbackParams = activeVideoPlayer?.playbackParams?.setSpeed(videoSpeed) ?: return@OutlinedButton } }) { Text("${videoSpeed}x") }
+                                    OutlinedButton(onClick = { videoSpeed = if (videoSpeed >= 2f) 1f else videoSpeed + 0.25f; activeVideoPlayer?.let { player -> runCatching { player.playbackParams = player.playbackParams.setSpeed(videoSpeed) } } }) { Text("${videoSpeed}x") }
                                 }
                             } else if (mediaFile != null) {
                                 DisposableEffect(mediaFile.uri) {
