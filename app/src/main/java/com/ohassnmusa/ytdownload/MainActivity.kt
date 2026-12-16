@@ -233,8 +233,8 @@ private fun YTDownloadScreen() {
         }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(primary = Emerald, background = Background, surface = SurfaceDark)) {
-        Surface(Modifier.fillMaxSize(), color = Background) {
+    MaterialTheme(colorScheme = if (selectedTheme == "light") lightColorScheme(primary = accent, background = pageBackground, surface = panelColor) else darkColorScheme(primary = accent, background = pageBackground, surface = panelColor)) {
+        Surface(Modifier.fillMaxSize(), color = pageBackground) {
             Column(Modifier.fillMaxSize()) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
@@ -246,7 +246,7 @@ private fun YTDownloadScreen() {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = Color.White)
-                        Text("Video downloader", color = mutedText, fontSize = 12.sp)
+                        Text(tr("تنزيل الفيديوهات", "Video downloader"), color = mutedText, fontSize = 12.sp)
                     }
                     TextButton(onClick = { language = if (language == "ar") "en" else "ar"; prefs.edit().putString("language", language).apply() }) { Text(if (language == "ar") "EN" else "عربي", color = accent, fontWeight = FontWeight.Bold) }
                     Text("1.2.0", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -256,9 +256,9 @@ private fun YTDownloadScreen() {
                         Button(
                             onClick = { page = key; if (key == "downloads") refreshFiles() },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (page == key) Emerald else SurfaceDark),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (page == key) accent else panelColor),
                             contentPadding = PaddingValues(vertical = 10.dp)
-                        ) { Text(label, color = if (page == key) Background else Color.White, fontSize = 12.sp) }
+                        ) { Text(label, color = if (page == key) Color.White else foreground, fontSize = 12.sp) }
                     }
                 }
                 when (page) {
@@ -268,10 +268,10 @@ private fun YTDownloadScreen() {
                     ) {
                         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(22.dp)) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("تنزيل فيديو", fontWeight = FontWeight.Bold, fontSize = 19.sp)
+                                Text(tr("تنزيل فيديو", "Download video"), fontWeight = FontWeight.Bold, fontSize = 19.sp, color = foreground)
                                 OutlinedTextField(
                                     value = url, onValueChange = { url = it }, modifier = Modifier.fillMaxWidth(),
-                                    placeholder = { Text("ألصق رابط YouTube هنا") },
+                                    placeholder = { Text(tr("ألصق رابط YouTube هنا", "Paste a YouTube link")) },
                                     leadingIcon = { Icon(Icons.Default.Link, null, tint = Emerald) },
                                     singleLine = true, shape = RoundedCornerShape(14.dp)
                                 )
@@ -280,7 +280,7 @@ private fun YTDownloadScreen() {
                                     modifier = Modifier.fillMaxWidth().height(50.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = buttonAccent),
                                     shape = RoundedCornerShape(14.dp)
-                                ) { Text(if (busy) "يرجى الانتظار..." else "فحص الرابط", color = Background, fontWeight = FontWeight.Bold) }
+                                ) { Text(if (busy) tr("يرجى الانتظار...", "Please wait...") else tr("فحص الرابط", "Inspect link"), color = Color.White, fontWeight = FontWeight.Bold) }
                                 Text(status, color = Muted, fontSize = 12.sp)
                             }
                         }
@@ -295,7 +295,7 @@ private fun YTDownloadScreen() {
                             }
                         }
                         if (choices.isNotEmpty()) {
-                            Text("الجودات المتاحة — أصغر حجم أصلي", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text(tr("الجودات المتاحة — أصغر حجم أصلي", "Available qualities — smallest original size"), color = foreground, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                             Text("يُختار أصغر حجم معلَن لكل دقة، دون إعادة ضغط الفيديو. قد يختلف الحجم النهائي قليلًا بعد دمج الصوت.", color = Muted, fontSize = 12.sp)
                             choices.forEach { choice ->
                                 Row(
@@ -412,7 +412,7 @@ private fun YTDownloadScreen() {
                         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text("الإعدادات", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Text(tr("الإعدادات", "Settings"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("محرك التنزيل", color = Color.White, fontWeight = FontWeight.Bold)
@@ -446,7 +446,7 @@ private fun YTDownloadScreen() {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("YT Download • الإصدار 1.2.0", color = Muted, fontSize = 12.sp)
-                                Text("Developer: osama hassan musa", color = Muted, fontSize = 12.sp)
+                                Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Text("تطبيق تنزيل يعتمد على yt-dlp وFFmpeg. قد تتعذر بعض الفيديوهات بسبب قيود المنصة أو تسجيل الدخول أو حماية المحتوى.", color = Muted, fontSize = 12.sp)
                             }
                         }
