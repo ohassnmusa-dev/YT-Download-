@@ -109,6 +109,8 @@ private fun YTDownloadScreen() {
     val downloadJobs = remember { mutableMapOf<String, Job>() }
     val downloadSemaphore = remember { Semaphore(2) }
     var fileSection by remember { mutableStateOf("video") }
+    var fileSearch by remember { mutableStateOf("") }
+    var fileSort by remember { mutableStateOf("newest") }
     var selectedMedia by remember { mutableStateOf<DownloadedFile?>(null) }
     var audioIsPlaying by remember { mutableStateOf(false) }
     var videoIsPlaying by remember { mutableStateOf(true) }
@@ -375,9 +377,7 @@ private fun YTDownloadScreen() {
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(46.dp).background(accent, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Download, null, tint = Color.White)
-                    }
+                    AsyncImage(model = R.drawable.yt_download_icon, contentDescription = "YT Download", modifier = Modifier.size(46.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = foreground)
@@ -496,7 +496,15 @@ private fun YTDownloadScreen() {
                     "files" -> {
                         val videoFiles = files.filter { it.mediaKind == "video" || it.file.extension.lowercase(Locale.ROOT) in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp") }
                         val audioFiles = files.filter { it.mediaKind == "audio" || it.file.extension.lowercase(Locale.ROOT) in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac") }
-                        val visibleFiles = if (fileSection == "video") videoFiles else audioFiles
+                        val selectedFiles = if (fileSection == "video") videoFiles else audioFiles
+                        val visibleFiles = selectedFiles.filter { it.displayName.contains(fileSearch, ignoreCase = true) }.let { list ->
+                            when (fileSort) {
+                                "name" -> list.sortedBy { it.displayName.lowercase(Locale.ROOT) }
+                                "size" -> list.sortedByDescending { it.sizeBytes }
+                                "oldest" -> list.sortedBy { it.file.lastModified() }
+                                else -> list.sortedByDescending { it.file.lastModified() }
+                            }
+                        }
                         Column(Modifier.weight(1f).padding(16.dp)) {
                             val hasMediaPermission = if (android.os.Build.VERSION.SDK_INT >= 33) context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED && context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED else context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
                             if (!hasMediaPermission) Button(onClick = { requestMediaAccess() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("السماح بعرض ملفات الهاتف", "Allow access to device media")) }
@@ -505,6 +513,12 @@ private fun YTDownloadScreen() {
                                 listOf("video" to tr("الفيديو", "Videos"), "audio" to tr("الصوت", "Audio")).forEach { (key, label) ->
                                     Button(onClick = { fileSection = key; refreshFiles() }, modifier = Modifier.weight(1f),
                                         colors = ButtonDefaults.buttonColors(containerColor = if (fileSection == key) accent else panelColor)) { Text(label, color = foreground) }
+                                }
+                            }
+                            OutlinedTextField(value = fileSearch, onValueChange = { fileSearch = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text(tr("بحث في الملفات", "Search files")) })
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("newest" to tr("الأحدث", "Newest"), "oldest" to tr("الأقدم", "Oldest"), "name" to tr("الاسم", "Name"), "size" to tr("الحجم", "Size")).forEach { (key, label) ->
+                                    TextButton(onClick = { fileSort = key }) { Text(label, color = if (fileSort == key) accent else mutedText, fontSize = 11.sp) }
                                 }
                             }
                             if (visibleFiles.isEmpty()) {
