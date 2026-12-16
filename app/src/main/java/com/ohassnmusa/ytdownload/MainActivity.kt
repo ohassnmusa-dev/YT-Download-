@@ -182,7 +182,7 @@ private fun YTDownloadScreen() {
         task.pauseRequested.set(false)
         downloadJobs[task.id] = scope.launch {
             downloadSemaphore.withPermit {
-                if (task.pauseRequested.get()) return@withPermit
+                if (task.pauseRequested.get() || task.state == "cancelled") return@withPermit
                 task.state = "running"
                 task.detail = "جارٍ التنزيل..."
                 try {
@@ -192,7 +192,7 @@ private fun YTDownloadScreen() {
                         val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
                         val request = YoutubeDLRequest(task.sourceUrl)
                         request.addOption("-f", task.formatSelector)
-                        request.addOption("-o", File(folder, "$safeTitle.%(ext)s").absolutePath)
+                        request.addOption("-o", File(folder, "$safeTitle-${task.qualityLabel}.%(ext)s").absolutePath)
                         request.addOption("--no-mtime")
                         request.addOption("--newline")
                         request.addOption("--no-playlist")
@@ -391,7 +391,7 @@ private fun YTDownloadScreen() {
                                             Text("${task.progress.toInt()}% • ${task.detail}", color = mutedText, fontSize = 10.sp, maxLines = 2)
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 if (task.state == "running") OutlinedButton(onClick = { pauseTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إيقاف مؤقت", "Pause")) }
-                                                else if (task.state == "paused" || task.state == "failed" || task.state == "queued") Button(onClick = { resumeTask(task) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("استمرار", "Resume")) }
+                                                else if (task.state == "paused" || task.state == "failed") Button(onClick = { resumeTask(task) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("استمرار", "Resume")) }
                                                 if (task.state != "completed" && task.state != "cancelled") OutlinedButton(onClick = { cancelTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إلغاء", "Cancel")) }
                                             }
                                         }
