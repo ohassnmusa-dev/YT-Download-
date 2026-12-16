@@ -395,11 +395,12 @@ private fun YTDownloadScreen() {
                     "player" -> {
                         Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(selectedMedia?.name ?: tr("المشغل", "Player"), color = foreground, fontWeight = FontWeight.Bold)
-                            if (selectedMedia != null) {
+                            val mediaFile = selectedMedia
+                            if (mediaFile != null) {
                                 AndroidView(factory = { ctx ->
                                     VideoView(ctx).apply {
                                         setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
-                                        setVideoURI(Uri.fromFile(selectedMedia))
+                                        setVideoURI(Uri.fromFile(mediaFile))
                                         setOnPreparedListener { it.start() }
                                     }
                                 }, modifier = Modifier.fillMaxWidth().weight(1f))
