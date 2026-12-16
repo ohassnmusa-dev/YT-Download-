@@ -536,9 +536,15 @@ private fun YTDownloadScreen() {
                                     VideoView(ctx).apply {
                                         setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
                                         setVideoURI(mediaFile.uri)
-                                        setOnPreparedListener { it.start() }
-                                    }
+                                        setOnPreparedListener { player -> activeVideoPlayer = player; player.start(); videoIsPlaying = true }
+                                    }.also { videoViewRef = it }
                                 }, modifier = Modifier.fillMaxWidth().weight(1f))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(onClick = { videoViewRef?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)) } }) { Text("-10s") }
+                                    Button(onClick = { videoViewRef?.let { if (it.isPlaying) { it.pause(); videoIsPlaying = false } else { it.start(); videoIsPlaying = true } } }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(if (videoIsPlaying) tr("إيقاف مؤقت", "Pause") else tr("تشغيل", "Play")) }
+                                    OutlinedButton(onClick = { videoViewRef?.let { it.seekTo(it.currentPosition + 10000) } }) { Text("+10s") }
+                                    OutlinedButton(onClick = { videoSpeed = if (videoSpeed >= 2f) 1f else videoSpeed + 0.25f; runCatching { activeVideoPlayer?.playbackParams = activeVideoPlayer?.playbackParams?.setSpeed(videoSpeed) ?: return@OutlinedButton } }) { Text("${videoSpeed}x") }
+                                }
                             } else if (mediaFile != null) {
                                 DisposableEffect(mediaFile.uri) {
                                     val player = MediaPlayer()
@@ -588,6 +594,16 @@ private fun YTDownloadScreen() {
                                         Button(onClick = { buttonColor = key; saveAppearance() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = when (key) { "blue" -> Color(0xFF287BFF); "red" -> Color(0xFFE53945); else -> Color(0xFF13B86A) }), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label, color = Color.White, fontSize = 12.sp) }
                                     }
                                 }
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(tr("تحويل الفيديو إلى M4A", "Extract audio to M4A"), color = foreground, fontWeight = FontWeight.Bold)
+                                Text(tr("اختر فيديو لاستخراج مساره الصوتي وحفظه بصيغة M4A. يدعم هذا الإصدار مسار AAC الأصلي.", "Choose a video to extract its audio track into an M4A file. This version supports source AAC audio tracks."), color = mutedText, fontSize = 12.sp)
+                                OutlinedButton(onClick = { conversionLauncher.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth()) { Text(tr("اختيار فيديو", "Choose video")) }
+                                if (conversionInput != null) Text(conversionInput.toString().takeLast(48), color = mutedText, fontSize = 10.sp)
+                                Button(onClick = { convertSelectedVideoToM4a() }, enabled = conversionInput != null && !conversionBusy, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(if (conversionBusy) tr("جارٍ التحويل...", "Converting...") else tr("بدء التحويل", "Convert")) }
+                                if (conversionStatus.isNotBlank()) Text(conversionStatus, color = mutedText, fontSize = 12.sp)
                             }
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
