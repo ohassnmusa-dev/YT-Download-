@@ -373,7 +373,7 @@ private fun YTDownloadScreen() {
                         }
                         if (choices.isNotEmpty()) {
                             Text(tr("الجودات المتاحة — أصغر حجم أصلي", "Available qualities — smallest original size"), color = foreground, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            Text("يُختار أصغر حجم معلَن لكل دقة، دون إعادة ضغط الفيديو. قد يختلف الحجم النهائي قليلًا بعد دمج الصوت.", color = Muted, fontSize = 12.sp)
+                            Text(tr("يُختار أصغر حجم معلَن لكل دقة، دون إعادة ضغط الفيديو. قد يختلف الحجم النهائي قليلًا بعد دمج الصوت.", "The smallest listed format is selected for each resolution without re-encoding. Final size may vary after audio merging."), color = mutedText, fontSize = 12.sp)
                             choices.forEach { choice ->
                                 Row(
                                     Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(14.dp)).padding(14.dp),
@@ -505,28 +505,28 @@ private fun YTDownloadScreen() {
                         Text(tr("الإعدادات", "Settings"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("محرك التنزيل", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text(tr("محرك التنزيل", "Download engine"), color = foreground, fontWeight = FontWeight.Bold)
                                 Text("yt-dlp: $engineVersion", color = Muted, fontSize = 12.sp)
                                 Button(onClick = { updateEngine() }, enabled = engineReady && !updating, colors = ButtonDefaults.buttonColors(containerColor = Emerald)) {
                                     Text(if (updating) "جارٍ التحديث..." else "تحديث yt-dlp", color = Background)
                                 }
-                                Text("يحتوي المحرك على QuickJS مدمجًا لتشغيل JavaScript المطلوب لبعض منصات الفيديو.", color = Muted, fontSize = 11.sp)
+                                Text(tr("يحتوي المحرك على QuickJS مدمجًا لتشغيل JavaScript المطلوب لبعض منصات الفيديو.", "The engine includes QuickJS for JavaScript required by some video platforms."), color = mutedText, fontSize = 11.sp)
                             }
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("مظهر التطبيق", color = foreground, fontWeight = FontWeight.Bold)
-                                Text("الثيم الأساسي", color = mutedText, fontSize = 12.sp)
-                                listOf("emerald" to "Emerald • أخضر", "ocean" to "Ocean • أزرق", "purple" to "Purple • بنفسجي", "light" to "Light • فاتح").forEach { (key, label) ->
+                                Text(tr("مظهر التطبيق", "Appearance"), color = foreground, fontWeight = FontWeight.Bold)
+                                Text(tr("الثيم الأساسي", "App theme"), color = mutedText, fontSize = 12.sp)
+                                listOf("emerald" to tr("Emerald • أخضر", "Emerald • Green"), "ocean" to tr("Ocean • أزرق", "Ocean • Blue"), "purple" to tr("Purple • بنفسجي", "Purple • Purple"), "light" to tr("Light • فاتح", "Light • Light")).forEach { (key, label) ->
                                     Row(Modifier.fillMaxWidth().clickable { selectedTheme = key; saveAppearance() }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                                         RadioButton(selected = selectedTheme == key, onClick = { selectedTheme = key; saveAppearance() }, colors = RadioButtonDefaults.colors(selectedColor = accent))
                                         Text(label, color = foreground)
                                     }
                                 }
                                 Divider(color = mutedText.copy(alpha = 0.25f))
-                                Text("لون الأزرار", color = mutedText, fontSize = 12.sp)
+                                Text(tr("لون الأزرار", "Button color"), color = mutedText, fontSize = 12.sp)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf("green" to "أخضر", "blue" to "أزرق", "red" to "أحمر").forEach { (key, label) ->
+                                    listOf("green" to tr("أخضر", "Green"), "blue" to tr("أزرق", "Blue"), "red" to tr("أحمر", "Red")).forEach { (key, label) ->
                                         Button(onClick = { buttonColor = key; saveAppearance() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = when (key) { "blue" -> Color(0xFF287BFF); "red" -> Color(0xFFE53945); else -> Color(0xFF13B86A) }), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label, color = Color.White, fontSize = 12.sp) }
                                     }
                                 }
@@ -537,7 +537,7 @@ private fun YTDownloadScreen() {
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("YT Download • الإصدار 1.3.0", color = Muted, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
-                                Text("تطبيق تنزيل يعتمد على yt-dlp وFFmpeg. قد تتعذر بعض الفيديوهات بسبب قيود المنصة أو تسجيل الدخول أو حماية المحتوى.", color = Muted, fontSize = 12.sp)
+                                Text(tr("تطبيق تنزيل يعتمد على yt-dlp وFFmpeg. قد تتعذر بعض الفيديوهات بسبب قيود المنصة أو تسجيل الدخول أو حماية المحتوى.", "Downloader powered by yt-dlp and FFmpeg. Some videos may be unavailable due to platform restrictions, login requirements, or content protection."), color = mutedText, fontSize = 12.sp)
                             }
                         }
                     }
