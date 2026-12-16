@@ -134,7 +134,7 @@ private fun YTDownloadScreen() {
     val foreground = if (selectedTheme == "light") Color(0xFF17231C) else Color.White
     val mutedText = if (selectedTheme == "light") Color(0xFF64736A) else Muted
     val buttonAccent = when (buttonColor) { "blue" -> Color(0xFF287BFF); "red" -> Color(0xFFE53945); else -> Color(0xFF13B86A) }
-    fun saveAppearance() { prefs.edit().putString("theme", selectedTheme).putString("button_color", buttonColor).apply() }
+    fun saveAppearance() { prefs.edit().putString("theme", selectedTheme).putString("button_color", buttonColor).putString("language", language).apply() }
 
     fun downloadFolder(): File = File(
         context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
@@ -609,6 +609,12 @@ private fun YTDownloadScreen() {
                                     listOf("green" to tr("أخضر", "Green"), "blue" to tr("أزرق", "Blue"), "red" to tr("أحمر", "Red")).forEach { (key, label) ->
                                         Button(onClick = { buttonColor = key; saveAppearance() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = when (key) { "blue" -> Color(0xFF287BFF); "red" -> Color(0xFFE53945); else -> Color(0xFF13B86A) }), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label, color = Color.White, fontSize = 12.sp) }
                                     }
+                                }
+                                Divider(color = mutedText.copy(alpha = 0.25f))
+                                Text(tr("لغة التطبيق", "App language"), color = mutedText, fontSize = 12.sp)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { language = "ar"; saveAppearance() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = if (language == "ar") accent else panelColor)) { Text("العربية", color = foreground) }
+                                    Button(onClick = { language = "en"; saveAppearance() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = if (language == "en") accent else panelColor)) { Text("English", color = foreground) }
                                 }
                             }
                         }
