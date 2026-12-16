@@ -363,39 +363,37 @@ private fun YTDownloadScreen() {
                             }
                         }
                     }
-                    "downloads" -> Column(Modifier.weight(1f).padding(18.dp)) {
+                    "downloads" -> Column(Modifier.weight(1f).padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("ملفاتي", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { refreshFiles() }) { Icon(Icons.Default.Refresh, "تحديث", tint = Emerald) }
+                            Text(tr("التنزيلات", "Downloads"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text(tr("حتى عمليتين بالتزامن", "Up to 2 at once"), color = mutedText, fontSize = 11.sp)
+                            IconButton(onClick = { refreshFiles() }) { Icon(Icons.Default.Refresh, "تحديث", tint = accent) }
                         }
-                        Text("المجلد: Android/data/com.ohassnmusa.ytdownload/files/Download/YT Download", color = Muted, fontSize = 11.sp)
-                        if (files.isEmpty()) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("لا توجد تنزيلات بعد", color = Muted)
-                            }
+                        if (downloadTasks.isEmpty()) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text(tr("لا توجد عمليات تنزيل بعد", "No download tasks yet"), color = mutedText) }
                         } else {
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-                                items(files, key = { it.file.absolutePath }) { item ->
-                                    Row(
-                                        Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(14.dp)).padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(item.file.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                                            Text(formatSize(item.file.length()), color = Muted, fontSize = 11.sp)
-                                        }
-                                        IconButton(onClick = {
-                                            val send = Intent(Intent.ACTION_SEND).apply {
-                                                type = "*/*"
-                                                putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(context, context.packageName + ".fileprovider", item.file))
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
+                                items(downloadTasks, key = { it.id }) { task ->
+                                    Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(16.dp)) {
+                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (!task.thumbnail.isNullOrBlank()) { AsyncImage(model = task.thumbnail, contentDescription = null, modifier = Modifier.size(104.dp, 68.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+                                                else { Box(Modifier.size(104.dp, 68.dp).background(pageBackground), contentAlignment = Alignment.Center) { Icon(Icons.Default.Download, null, tint = accent) } }
+                                                Spacer(Modifier.width(10.dp))
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(task.title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                                    Text(task.qualityLabel + " • " + formatSize(task.estimatedBytes), color = mutedText, fontSize = 11.sp)
+                                                    Text(when(task.state) { "queued" -> tr("في الانتظار", "Queued"); "running" -> tr("قيد التحميل", "Downloading"); "paused" -> tr("متوقف مؤقتاً", "Paused"); "completed" -> tr("مكتمل", "Completed"); "cancelled" -> tr("ملغي", "Cancelled"); else -> tr("فشل", "Failed") }, color = when(task.state) { "completed" -> accent; "failed" -> Color(0xFFFF7777); else -> mutedText }, fontSize = 11.sp)
+                                                }
                                             }
-                                            runCatching { context.startActivity(Intent.createChooser(send, "مشاركة الملف")) }
-                                        }) { Icon(Icons.Default.Share, "مشاركة", tint = Emerald) }
-                                        IconButton(onClick = {
-                                            item.file.delete()
-                                            refreshFiles()
-                                        }) { Icon(Icons.Default.Delete, "حذف", tint = Color(0xFFFF7777)) }
+                                            LinearProgressIndicator(progress = { task.progress / 100f }, modifier = Modifier.fillMaxWidth(), color = accent)
+                                            Text("${task.progress.toInt()}% • ${task.detail}", color = mutedText, fontSize = 10.sp, maxLines = 2)
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                if (task.state == "running") OutlinedButton(onClick = { pauseTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إيقاف مؤقت", "Pause")) }
+                                                else if (task.state == "paused" || task.state == "failed" || task.state == "queued") Button(onClick = { resumeTask(task) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("استمرار", "Resume")) }
+                                                if (task.state != "completed" && task.state != "cancelled") OutlinedButton(onClick = { cancelTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إلغاء", "Cancel")) }
+                                            }
+                                        }
                                     }
                                 }
                             }
