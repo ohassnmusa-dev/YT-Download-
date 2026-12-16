@@ -3,6 +3,10 @@ package com.ohassnmusa.ytdownload
 import android.content.Intent
 import android.provider.MediaStore
 import android.media.MediaPlayer
+import android.media.MediaExtractor
+import android.media.MediaMuxer
+import android.media.MediaCodec
+import android.media.MediaFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
@@ -107,6 +111,14 @@ private fun YTDownloadScreen() {
     var fileSection by remember { mutableStateOf("video") }
     var selectedMedia by remember { mutableStateOf<DownloadedFile?>(null) }
     var audioIsPlaying by remember { mutableStateOf(false) }
+    var videoIsPlaying by remember { mutableStateOf(true) }
+    var videoSpeed by remember { mutableFloatStateOf(1f) }
+    var activeVideoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
+    var conversionBusy by remember { mutableStateOf(false) }
+    var conversionStatus by remember { mutableStateOf("") }
+    var conversionInput by remember { mutableStateOf<Uri?>(null) }
+    val conversionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { conversionInput = uri; conversionStatus = tr("تم اختيار الفيديو. اضغط بدء التحويل.", "Video selected. Tap convert to begin.") } }
     val audioPlayer = remember { mutableStateOf<MediaPlayer?>(null) }
     var updating by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
@@ -326,7 +338,7 @@ private fun YTDownloadScreen() {
                         Text(tr("تنزيل الفيديوهات", "Video downloader"), color = mutedText, fontSize = 12.sp)
                     }
                     TextButton(onClick = { language = if (language == "ar") "en" else "ar"; prefs.edit().putString("language", language).apply() }) { Text(if (language == "ar") "EN" else "عربي", color = accent, fontWeight = FontWeight.Bold) }
-                    Text("1.3.0", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("1.4.0", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("home" to tr("الرئيسية", "Home"), "downloads" to tr("التنزيلات", "Downloads"), "files" to tr("ملفاتي", "My files"), "settings" to tr("الإعدادات", "Settings")).forEach { (key, label) ->
@@ -535,7 +547,7 @@ private fun YTDownloadScreen() {
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("YT Download • الإصدار 1.3.0", color = Muted, fontSize = 12.sp)
+                                Text("YT Download • Version 1.4.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Text(tr("تطبيق تنزيل يعتمد على yt-dlp وFFmpeg. قد تتعذر بعض الفيديوهات بسبب قيود المنصة أو تسجيل الدخول أو حماية المحتوى.", "Downloader powered by yt-dlp and FFmpeg. Some videos may be unavailable due to platform restrictions, login requirements, or content protection."), color = mutedText, fontSize = 12.sp)
                             }
