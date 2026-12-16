@@ -716,7 +716,7 @@ private fun YTDownloadScreen() {
                         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(tr("تحويل الفيديو إلى M4A", "Extract audio to M4A"), color = foreground, fontWeight = FontWeight.Bold)
-                                Text(tr("اختر فيديو لاستخراج مساره الصوتي وحفظه بصيغة M4A. يدعم هذا الإصدار مسار AAC الأصلي.", "Choose a video to extract its audio track into an M4A file. This version supports source AAC audio tracks."), color = mutedText, fontSize = 12.sp)
+                                Text(tr("اختر فيديو لاستخراج مساره الصوتي وحفظه بصيغة AAC", "Choose a video to extract its audio track and save it as AAC."), color = mutedText, fontSize = 12.sp)
                                 OutlinedButton(onClick = { conversionLauncher.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth()) { Text(tr("اختيار فيديو", "Choose video")) }
                                 if (conversionInput != null) Text(conversionInput.toString().takeLast(48), color = mutedText, fontSize = 10.sp)
                                 Button(onClick = { convertSelectedVideoToM4a() }, enabled = conversionInput != null && !conversionBusy, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(if (conversionBusy) tr("جارٍ التحويل...", "Converting...") else tr("بدء التحويل", "Convert")) }
