@@ -79,6 +79,16 @@ private fun YTDownloadScreen() {
     var engineVersion by remember { mutableStateOf("جارٍ التحقق...") }
     var files by remember { mutableStateOf<List<DownloadedFile>>(emptyList()) }
     var updating by remember { mutableStateOf(false) }
+    val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
+    var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "emerald") ?: "emerald") }
+    var buttonColor by remember { mutableStateOf(prefs.getString("button_color", "green") ?: "green") }
+    val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
+    val pageBackground = if (selectedTheme == "light") Color(0xFFF3F7F4) else when (selectedTheme) { "ocean" -> Color(0xFF071321); "purple" -> Color(0xFF130D1D); else -> Background }
+    val panelColor = if (selectedTheme == "light") Color.White else when (selectedTheme) { "ocean" -> Color(0xFF10263D); "purple" -> Color(0xFF251936); else -> SurfaceDark }
+    val foreground = if (selectedTheme == "light") Color(0xFF17231C) else Color.White
+    val mutedText = if (selectedTheme == "light") Color(0xFF64736A) else Muted
+    val buttonAccent = when (buttonColor) { "blue" -> Color(0xFF287BFF); "red" -> Color(0xFFE53945); else -> Color(0xFF13B86A) }
+    fun saveAppearance() { prefs.edit().putString("theme", selectedTheme).putString("button_color", buttonColor).apply() }
 
     fun downloadFolder(): File = File(
         context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
@@ -228,9 +238,9 @@ private fun YTDownloadScreen() {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = Color.White)
-                        Text("Video downloader", color = Muted, fontSize = 12.sp)
+                        Text("Video downloader", color = mutedText, fontSize = 12.sp)
                     }
-                    Text("1.2.0", color = Emerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("1.2.0", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("home" to "الرئيسية", "downloads" to "التنزيلات", "settings" to "الإعدادات").forEach { (key, label) ->
@@ -247,7 +257,7 @@ private fun YTDownloadScreen() {
                         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark), shape = RoundedCornerShape(22.dp)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(22.dp)) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("تنزيل فيديو", fontWeight = FontWeight.Bold, fontSize = 19.sp)
                                 OutlinedTextField(
@@ -259,7 +269,7 @@ private fun YTDownloadScreen() {
                                 Button(
                                     onClick = { inspectVideo() }, enabled = !busy && engineReady,
                                     modifier = Modifier.fillMaxWidth().height(50.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald),
+                                    colors = ButtonDefaults.buttonColors(containerColor = buttonAccent),
                                     shape = RoundedCornerShape(14.dp)
                                 ) { Text(if (busy) "يرجى الانتظار..." else "فحص الرابط", color = Background, fontWeight = FontWeight.Bold) }
                                 Text(status, color = Muted, fontSize = 12.sp)
@@ -355,7 +365,7 @@ private fun YTDownloadScreen() {
                                 Text("يحتوي المحرك على QuickJS مدمجًا لتشغيل JavaScript المطلوب لبعض منصات الفيديو.", color = Muted, fontSize = 11.sp)
                             }
                         }
-                        Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {\n                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {\n                                Text("مظهر التطبيق", color = foreground, fontWeight = FontWeight.Bold)\n                                Text("الثيم الأساسي", color = mutedText, fontSize = 12.sp)\n                                listOf("emerald" to "Emerald • أخضر", "ocean" to "Ocean • أزرق", "purple" to "Purple • بنفسجي", "light" to "Light • فاتح").forEach { (key, label) ->\n                                    Row(Modifier.fillMaxWidth().clickable { selectedTheme = key; saveAppearance() }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {\n                                        RadioButton(selected = selectedTheme == key, onClick = { selectedTheme = key; saveAppearance() }, colors = RadioButtonDefaults.colors(selectedColor = accent))\n                                        Text(label, color = foreground)\n                                    }\n                                }\n                                Divider(color = mutedText.copy(alpha = 0.25f))\n                                Text("لون الأزرار", color = mutedText, fontSize = 12.sp)\n                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {\n                                    listOf("green" to "أخضر", "blue" to "أزرق", "red" to "أحمر").forEach { (key, label) ->\n                                        Button(onClick = { buttonColor = key; saveAppearance() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = when (key) { "blue" -> Color(0xFF287BFF); "red" -> Color(0xFFE53945); else -> Color(0xFF13B86A) }), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label, color = Color.White, fontSize = 12.sp) }\n                                    }\n                                }\n                            }\n                        }\n                        Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("حول التطبيق", color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("YT Download • الإصدار 1.2.0", color = Muted, fontSize = 12.sp)
