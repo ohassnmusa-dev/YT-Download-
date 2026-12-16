@@ -3,9 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
 android {
     namespace = "com.ohassnmusa.ytdownload"
     compileSdk = 35
+
     defaultConfig {
         applicationId = "com.ohassnmusa.ytdownload"
         minSdk = 24
@@ -14,6 +16,23 @@ android {
         versionName = "1.4.0"
         ndk { abiFilters += "arm64-v8a" }
     }
+
+    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("YT_RELEASE_STORE_FILE") ?: "release-key.keystore")
+            storePassword = System.getenv("YT_RELEASE_STORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("YT_RELEASE_KEY_ALIAS") ?: "ytdownload-release"
+            keyPassword = System.getenv("YT_RELEASE_STORE_PASSWORD") ?: ""
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+            isMinifyEnabled = false
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -24,6 +43,7 @@ android {
         jniLibs { useLegacyPackaging = true }
     }
 }
+
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.core:core-ktx:1.15.0")
