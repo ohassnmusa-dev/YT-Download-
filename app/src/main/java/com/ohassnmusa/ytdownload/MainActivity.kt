@@ -226,6 +226,7 @@ private fun YTDownloadScreen() {
     fun pauseTask(task: DownloadTask) {
         if (task.state != "running") return
         task.pauseRequested.set(true)
+        task.state = "pausing"
         task.detail = "جارٍ إيقاف العملية لحفظ الجزء المنزّل..."
         scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
     }
@@ -383,7 +384,7 @@ private fun YTDownloadScreen() {
                                                 Column(Modifier.weight(1f)) {
                                                     Text(task.title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2)
                                                     Text(task.qualityLabel + " • " + formatSize(task.estimatedBytes), color = mutedText, fontSize = 11.sp)
-                                                    Text(when(task.state) { "queued" -> tr("في الانتظار", "Queued"); "running" -> tr("قيد التحميل", "Downloading"); "paused" -> tr("متوقف مؤقتاً", "Paused"); "completed" -> tr("مكتمل", "Completed"); "cancelled" -> tr("ملغي", "Cancelled"); else -> tr("فشل", "Failed") }, color = when(task.state) { "completed" -> accent; "failed" -> Color(0xFFFF7777); else -> mutedText }, fontSize = 11.sp)
+                                                    Text(when(task.state) { "queued" -> tr("في الانتظار", "Queued"); "running" -> tr("قيد التحميل", "Downloading"); "pausing" -> tr("جارٍ الإيقاف", "Pausing"); "paused" -> tr("متوقف مؤقتاً", "Paused"); "completed" -> tr("مكتمل", "Completed"); "cancelled" -> tr("ملغي", "Cancelled"); else -> tr("فشل", "Failed") }, color = when(task.state) { "completed" -> accent; "failed" -> Color(0xFFFF7777); else -> mutedText }, fontSize = 11.sp)
                                                 }
                                             }
                                             LinearProgressIndicator(progress = { task.progress / 100f }, modifier = Modifier.fillMaxWidth(), color = accent)
