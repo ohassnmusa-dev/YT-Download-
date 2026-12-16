@@ -440,7 +440,7 @@ private fun YTDownloadScreen() {
                         val audioFiles = files.filter { it.mediaKind == "audio" || it.file.extension.lowercase(Locale.ROOT) in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac") }
                         val visibleFiles = if (fileSection == "video") videoFiles else audioFiles
                         Column(Modifier.weight(1f).padding(16.dp)) {
-                            val hasMediaPermission = if (android.os.Build.VERSION.SDK_INT >= 33) context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED || context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED else context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            val hasMediaPermission = if (android.os.Build.VERSION.SDK_INT >= 33) context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED && context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED else context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
                             if (!hasMediaPermission) Button(onClick = { requestMediaAccess() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("السماح بعرض ملفات الهاتف", "Allow access to device media")) }
                             Text(tr("ملفاتي", "My files"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -453,7 +453,7 @@ private fun YTDownloadScreen() {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(tr("لا توجد ملفات في هذا القسم", "No files in this section"), color = mutedText) }
                             } else {
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
-                                    items(visibleFiles, key = { it.file.absolutePath }) { item ->
+                                    items(visibleFiles, key = { it.uri.toString() }) { item ->
                                         Row(Modifier.fillMaxWidth().background(panelColor, RoundedCornerShape(14.dp)).clickable { selectedMedia = item; page = "player" }.padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically) {
                                             Icon(if (fileSection == "video") Icons.Default.Download else Icons.Default.Share, null, tint = accent)
