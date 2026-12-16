@@ -8,6 +8,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
+import androidx.compose.ui.viewinterop.AndroidView
+import android.widget.VideoView
+import android.widget.MediaController
+import coil.compose.AsyncImage
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,6 +82,8 @@ private fun YTDownloadScreen() {
     var engineReady by remember { mutableStateOf(false) }
     var engineVersion by remember { mutableStateOf("جارٍ التحقق...") }
     var files by remember { mutableStateOf<List<DownloadedFile>>(emptyList()) }
+    var fileSection by remember { mutableStateOf("video") }
+    var selectedMedia by remember { mutableStateOf<File?>(null) }
     var updating by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
     var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "emerald") ?: "emerald") }
@@ -246,7 +252,7 @@ private fun YTDownloadScreen() {
                     Text("1.2.0", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("home" to tr("الرئيسية", "Home"), "downloads" to tr("التنزيلات", "Downloads"), "settings" to tr("الإعدادات", "Settings")).forEach { (key, label) ->
+                    listOf("home" to tr("الرئيسية", "Home"), "downloads" to tr("التنزيلات", "Downloads"), "files" to tr("ملفاتي", "My files"), "settings" to tr("الإعدادات", "Settings")).forEach { (key, label) ->
                         Button(
                             onClick = { page = key; if (key == "downloads") refreshFiles() },
                             modifier = Modifier.weight(1f),
@@ -281,6 +287,7 @@ private fun YTDownloadScreen() {
                         video?.let { info ->
                             Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark), shape = RoundedCornerShape(18.dp)) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    AsyncImage(model = info.thumbnail, contentDescription = "Video thumbnail", modifier = Modifier.fillMaxWidth().height(190.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                     Text(info.title ?: "فيديو YouTube", color = Color.White, fontWeight = FontWeight.Bold)
                                     Text("القناة: ${info.uploader ?: "غير معروفة"}", color = Muted, fontSize = 12.sp)
                                     Text("المدة: ${formatDuration(info.duration)}", color = Muted, fontSize = 12.sp)
@@ -351,6 +358,53 @@ private fun YTDownloadScreen() {
                                     }
                                 }
                             }
+                        }
+                    }
+                    "files" -> {
+                        val videoFiles = files.filter { it.file.extension.lowercase(Locale.ROOT) in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp") }
+                        val audioFiles = files.filter { it.file.extension.lowercase(Locale.ROOT) in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac") }
+                        val visibleFiles = if (fileSection == "video") videoFiles else audioFiles
+                        Column(Modifier.weight(1f).padding(16.dp)) {
+                            Text(tr("ملفاتي", "My files"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("video" to tr("الفيديو", "Videos"), "audio" to tr("الصوت", "Audio")).forEach { (key, label) ->
+                                    Button(onClick = { fileSection = key; refreshFiles() }, modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = if (fileSection == key) accent else panelColor)) { Text(label, color = foreground) }
+                                }
+                            }
+                            if (visibleFiles.isEmpty()) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(tr("لا توجد ملفات في هذا القسم", "No files in this section"), color = mutedText) }
+                            } else {
+                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
+                                    items(visibleFiles, key = { it.file.absolutePath }) { item ->
+                                        Row(Modifier.fillMaxWidth().background(panelColor, RoundedCornerShape(14.dp)).clickable { selectedMedia = item.file; page = "player" }.padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(if (fileSection == "video") Icons.Default.Download else Icons.Default.Share, null, tint = accent)
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(Modifier.weight(1f)) {
+                                                Text(item.file.name, color = foreground, maxLines = 2, fontWeight = FontWeight.SemiBold)
+                                                Text(formatSize(item.file.length()), color = mutedText, fontSize = 11.sp)
+                                            }
+                                            Text(tr("تشغيل", "Play"), color = accent, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "player" -> {
+                        Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(selectedMedia?.name ?: tr("المشغل", "Player"), color = foreground, fontWeight = FontWeight.Bold)
+                            if (selectedMedia != null) {
+                                AndroidView(factory = { ctx ->
+                                    VideoView(ctx).apply {
+                                        setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
+                                        setVideoURI(Uri.fromFile(selectedMedia))
+                                        setOnPreparedListener { it.start() }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth().weight(1f))
+                            }
+                            OutlinedButton(onClick = { page = "files" }, modifier = Modifier.fillMaxWidth()) { Text(tr("العودة إلى ملفاتي", "Back to My files")) }
                         }
                     }
                     else -> Column(
