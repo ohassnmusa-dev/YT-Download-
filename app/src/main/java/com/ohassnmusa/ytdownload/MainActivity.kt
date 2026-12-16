@@ -564,7 +564,7 @@ private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
                 }
             }.distinctBy { it.formatSelector }.sortedBy { it.estimatedBytes }
         val selected = when {
-            candidates.size <= 3 -> candidates
+            candidates.size <= 3 -> candidates.sortedByDescending { it.estimatedBytes }
             else -> listOf(candidates.last(), candidates[candidates.size / 2], candidates.first()).distinctBy { it.formatSelector }
         }
         selected.forEachIndexed { index, choice ->
