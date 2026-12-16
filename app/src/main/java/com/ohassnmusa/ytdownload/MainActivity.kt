@@ -129,7 +129,7 @@ private fun YTDownloadScreen() {
 
     fun refreshFiles() {
         val found = mutableListOf<DownloadedFile>()
-        downloadFolder().listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { found.add(DownloadedFile(it)) }
+        downloadFolder().listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file -> val ext = file.extension.lowercase(Locale.ROOT); val kind = if (ext in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")) "audio" else if (ext in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp")) "video" else "file"; found.add(DownloadedFile(file, mediaKind = kind)) }
         val videoPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val audioPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val legacyPermission = android.os.Build.VERSION.SDK_INT <= 32 && context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
