@@ -100,6 +100,7 @@ private fun YTDownloadScreen() {
     var video by remember { mutableStateOf<VideoInfo?>(null) }
     var choices by remember { mutableStateOf<List<QualityChoice>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
+    var showFormatsDialog by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var progressLine by remember { mutableStateOf("") }
     var engineReady by remember { mutableStateOf(false) }
@@ -414,19 +415,9 @@ private fun YTDownloadScreen() {
                         Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = foreground)
                         Text(tr("تنزيل الفيديوهات", "Video downloader"), color = mutedText, fontSize = 12.sp)
                     }
-                    TextButton(onClick = { language = if (language == "ar") "en" else "ar"; prefs.edit().putString("language", language).apply() }) { Text(if (language == "ar") "EN" else "عربي", color = accent, fontWeight = FontWeight.Bold) }
-                    Text("1.4.0", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("home" to tr("الرئيسية", "Home"), "downloads" to tr("التنزيلات", "Downloads"), "files" to tr("ملفاتي", "My files"), "settings" to tr("الإعدادات", "Settings")).forEach { (key, label) ->
-                        Button(
-                            onClick = { page = key; if (key == "downloads" || key == "files") refreshFiles() },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = if (page == key) accent else panelColor),
-                            contentPadding = PaddingValues(vertical = 10.dp)
-                        ) { Text(label, color = if (page == key) Color.White else foreground, fontSize = 12.sp) }
-                    }
-                }
+
                 when (page) {
                     "home" -> Column(
                         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -461,23 +452,8 @@ private fun YTDownloadScreen() {
                             }
                         }
                         if (choices.isNotEmpty()) {
-                            Text(tr("الجودات المتاحة — أصغر حجم أصلي", "Available qualities — smallest original size"), color = foreground, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            Text(tr("يُختار أصغر حجم معلَن لكل دقة، دون إعادة ضغط الفيديو. قد يختلف الحجم النهائي قليلًا بعد دمج الصوت.", "The smallest listed format is selected for each resolution without re-encoding. Final size may vary after audio merging."), color = mutedText, fontSize = 12.sp)
-                            choices.forEach { choice ->
-                                Row(
-                                    Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(14.dp)).padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(choice.label, color = foreground, fontWeight = FontWeight.Bold)
-                                        Text(formatSize(choice.estimatedBytes), color = mutedText, fontSize = 12.sp)
-                                    }
-                                    Button(
-                                        onClick = { startDownload(choice) }, enabled = !busy,
-                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald)
-                                    ) { Text("تنزيل", color = Background) }
-                                }
+                            Button(onClick = { showFormatsDialog = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) {
+                                Text(tr("اختيار الجودة والتنزيل", "Choose quality and download"), color = Color.White)
                             }
                         }
                         if (busy) {
@@ -670,15 +646,68 @@ private fun YTDownloadScreen() {
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("YT Download • Version 1.4.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
-                                Text(tr("تطبيق تنزيل يعتمد على yt-dlp وFFmpeg. قد تتعذر بعض الفيديوهات بسبب قيود المنصة أو تسجيل الدخول أو حماية المحتوى.", "Downloader powered by yt-dlp and FFmpeg. Some videos may be unavailable due to platform restrictions, login requirements, or content protection."), color = mutedText, fontSize = 12.sp)
                                 Button(onClick = {
-                                    val share = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, "YT Download - https://github.com/ohassnmusa-dev/YT-Download-")
-                                    }
-                                    context.startActivity(Intent.createChooser(share, tr("مشاركة التطبيق", "Share app")))
-                                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("مشاركة التطبيق", "Share app")) }
+                                    runCatching {
+                                        val apk = File(context.cacheDir, "YT-Download.apk")
+                                        context.packageManager.getApplicationInfo(context.packageName, 0).sourceDir.let { source -> File(source).copyTo(apk, overwrite = true) }
+                                        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", apk)
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/vnd.android.package-archive"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(share, tr("مشاركة ملف APK", "Share APK file")))
+                                    }.onFailure { conversionStatus = tr("تعذرت مشاركة APK: ", "Could not share APK: ") + friendlyError(it) }
+                                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("مشاركة ملف APK", "Share APK")) }
                             }
+                        }
+                    }
+                }
+                if (showFormatsDialog && video != null) {
+                    AlertDialog(
+                        onDismissRequest = { showFormatsDialog = false },
+                        title = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AsyncImage(model = video?.thumbnail, contentDescription = "Video thumbnail", modifier = Modifier.fillMaxWidth().height(150.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                Text(video?.title ?: tr("الفيديو", "Video"), color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
+                                Text(tr("اختر التنسيق", "Choose format"), color = mutedText, fontSize = 13.sp)
+                            }
+                        },
+                        text = {
+                            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                val tiers = listOf("High", "Moderate", "Low")
+                                listOf(1080, 720, 480, 360, 240, 144).forEach { height ->
+                                    val rowChoices = tiers.mapNotNull { tier -> choices.firstOrNull { it.height == height && it.label.contains(tier, ignoreCase = true) } }
+                                    if (rowChoices.isNotEmpty()) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            tiers.forEach { tier ->
+                                                val choice = rowChoices.firstOrNull { it.label.contains(tier, ignoreCase = true) }
+                                                if (choice != null) {
+                                                    Button(onClick = { showFormatsDialog = false; startDownload(choice) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 3.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = panelColor)) {
+                                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                            Text("${height}p $tier", color = foreground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                            Text(formatSize(choice.estimatedBytes), color = mutedText, fontSize = 9.sp)
+                                                        }
+                                                    }
+                                                } else {
+                                                    Box(Modifier.weight(1f).height(52.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                val audioChoice = choices.firstOrNull { it.height == 0 }
+                                if (audioChoice != null) Button(onClick = { showFormatsDialog = false; startDownload(audioChoice) }, modifier = Modifier.fillMaxWidth()) { Text(tr("الصوت فقط • ", "Audio only • ") + formatSize(audioChoice.estimatedBytes)) }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { showFormatsDialog = false }) { Text(tr("إغلاق", "Close")) } },
+                        containerColor = panelColor
+                    )
+                }
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().background(panelColor).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("home" to tr("الرئيسية", "Home"), "downloads" to tr("التنزيلات", "Downloads"), "files" to tr("ملفاتي", "My files"), "settings" to tr("الإعدادات", "Settings")).forEach { (key, label) ->
+                        TextButton(onClick = { page = key; if (key == "downloads" || key == "files") refreshFiles() }, modifier = Modifier.weight(1f)) {
+                            Text(label, color = if (page == key) accent else mutedText, fontSize = 11.sp, fontWeight = if (page == key) FontWeight.Bold else FontWeight.Normal)
                         }
                     }
                 }
