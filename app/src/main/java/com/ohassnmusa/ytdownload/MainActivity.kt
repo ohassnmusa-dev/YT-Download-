@@ -249,7 +249,7 @@ private fun YTDownloadScreen() {
                         Text(tr("تنزيل الفيديوهات", "Video downloader"), color = mutedText, fontSize = 12.sp)
                     }
                     TextButton(onClick = { language = if (language == "ar") "en" else "ar"; prefs.edit().putString("language", language).apply() }) { Text(if (language == "ar") "EN" else "عربي", color = accent, fontWeight = FontWeight.Bold) }
-                    Text("1.2.0", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("1.3.0", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("home" to tr("الرئيسية", "Home"), "downloads" to tr("التنزيلات", "Downloads"), "files" to tr("ملفاتي", "My files"), "settings" to tr("الإعدادات", "Settings")).forEach { (key, label) ->
@@ -445,7 +445,7 @@ private fun YTDownloadScreen() {
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("YT Download • الإصدار 1.2.0", color = Muted, fontSize = 12.sp)
+                                Text("YT Download • الإصدار 1.3.0", color = Muted, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Text("تطبيق تنزيل يعتمد على yt-dlp وFFmpeg. قد تتعذر بعض الفيديوهات بسبب قيود المنصة أو تسجيل الدخول أو حماية المحتوى.", color = Muted, fontSize = 12.sp)
                             }
