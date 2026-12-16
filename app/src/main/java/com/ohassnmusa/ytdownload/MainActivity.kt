@@ -57,6 +57,8 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.io.File
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Background = Color(0xFF080C09)
 private val SurfaceDark = Color(0xFF151E18)
@@ -156,19 +158,93 @@ private fun YTDownloadScreen() {
         "YT Download"
     )
 
+    fun saveCompletedHistory() {
+        val history = JSONArray()
+        downloadTasks.filter { it.state == "completed" }.forEach { task ->
+            history.put(JSONObject().apply {
+                put("id", task.id)
+                put("title", task.title)
+                put("thumbnail", task.thumbnail ?: "")
+                put("sourceUrl", task.sourceUrl)
+                put("formatSelector", task.formatSelector)
+                put("qualityLabel", task.qualityLabel)
+                put("estimatedBytes", task.estimatedBytes)
+                put("height", task.height)
+                put("detail", task.detail)
+            })
+        }
+        prefs.edit().putString("completed_download_history", history.toString()).apply()
+    }
+
+    fun restoreCompletedHistory() {
+        val raw = prefs.getString("completed_download_history", null) ?: return
+        runCatching {
+            val history = JSONArray(raw)
+            for (i in 0 until history.length()) {
+                val item = history.getJSONObject(i)
+                val task = DownloadTask(item.getString("id"), item.getString("title"),
+                    item.optString("thumbnail").takeIf { it.isNotBlank() }, item.getString("sourceUrl"),
+                    item.getString("formatSelector"), item.getString("qualityLabel"),
+                    item.optLong("estimatedBytes"), item.optInt("height"))
+                task.state = "completed"
+                task.progress = 100f
+                task.detail = item.optString("detail", "اكتمل التنزيل")
+                downloadTasks.add(task)
+            }
+        }
+    }
+
+    fun publishVideoToGallery(source: File): Uri? {
+        if (android.os.Build.VERSION.SDK_INT < 29) return null
+        val mime = when (source.extension.lowercase(Locale.ROOT)) {
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            "mov" -> "video/quicktime"
+            "3gp" -> "video/3gpp"
+            else -> "video/*"
+        }
+        val values = android.content.ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/YT Download")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        try {
+            context.contentResolver.openOutputStream(uri, "w")?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            } ?: error("تعذر فتح ملف الوجهة")
+            val ready = android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            context.contentResolver.update(uri, ready, null, null)
+            source.delete()
+            return uri
+        } catch (e: Exception) {
+            runCatching { context.contentResolver.delete(uri, null, null) }
+            throw e
+        }
+    }
+
     fun refreshFiles() {
         val found = mutableListOf<DownloadedFile>()
         downloadFolder().listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file -> val ext = file.extension.lowercase(Locale.ROOT); val kind = if (ext in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")) "audio" else if (ext in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp")) "video" else "file"; found.add(DownloadedFile(file, mediaKind = kind)) }
         val videoPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val audioPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val legacyPermission = android.os.Build.VERSION.SDK_INT <= 32 && context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (videoPermission || audioPermission || legacyPermission) {
-            val collections = mutableListOf<Pair<Uri, String>>()
+        val collections = mutableListOf<Pair<Uri, String>>()
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            collections.add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "video")
+            collections.add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "audio")
+        } else if (videoPermission || audioPermission || legacyPermission) {
             if (videoPermission || legacyPermission) collections.add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "video")
             if (audioPermission || legacyPermission) collections.add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "audio")
+        }
+        if (collections.isNotEmpty()) {
             collections.forEach { (collection, kind) ->
                 runCatching {
-                    context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATA), null, null, MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
+                    val selection = if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH + " = ?" else null
+                    val relativePath = if (kind == "video") Environment.DIRECTORY_MOVIES + "/YT Download/" else Environment.DIRECTORY_MUSIC + "/YT Download/"
+                    context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATA), selection, if (selection != null) arrayOf(relativePath) else null, MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
                         val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                         val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                         val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
@@ -239,6 +315,7 @@ private fun YTDownloadScreen() {
         }
     }
     LaunchedEffect(Unit) {
+        restoreCompletedHistory()
         try {
             withContext(Dispatchers.IO) {
                 YoutubeDL.getInstance().init(context.applicationContext)
@@ -291,6 +368,7 @@ private fun YTDownloadScreen() {
         if (task.state == "completed" || task.state == "cancelled" || downloadJobs[task.id]?.isActive == true) return
         task.pauseRequested.set(false)
         downloadJobs[task.id] = scope.launch {
+            var completedOutput: File? = null
             downloadSemaphore.withPermit {
                 if (task.pauseRequested.get() || task.state == "cancelled") return@withPermit
                 task.state = "running"
@@ -329,10 +407,20 @@ private fun YTDownloadScreen() {
                                 YoutubeDL.getInstance().execute(makeRequest(fallback, "-fallback"), task.id, progressCallback)
                             }
                         } finally { cf?.delete() }
+                        completedOutput = folder.listFiles()
+                            ?.filter { it.isFile && it.length() > 0L && it.name.startsWith(safeTitle + "-") && !it.name.endsWith(".part") }
+                            ?.maxByOrNull { it.lastModified() }
+                    }
+                    val stagedFile = completedOutput
+                    if (stagedFile != null) {
+                        val published = runCatching { withContext(Dispatchers.IO) { publishVideoToGallery(stagedFile) } }.getOrNull()
+                        task.detail = if (published != null) "اكتمل التنزيل • محفوظ في Movies/YT Download" else "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
+                    } else {
+                        task.detail = "اكتمل التنزيل"
                     }
                     task.progress = 100f
                     task.state = "completed"
-                    task.detail = "اكتمل التنزيل"
+                    saveCompletedHistory()
                     refreshFiles()
                 } catch (e: Exception) {
                     if (task.pauseRequested.get()) { task.state = "paused"; task.detail = "متوقف مؤقتاً — يمكن الاستمرار" }
