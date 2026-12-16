@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
 import android.os.Bundle
-import android.util.Log
 import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -30,6 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -347,27 +349,9 @@ private fun YTDownloadScreen() {
         choices = emptyList()
         status = "جارٍ فحص الفيديو واستخراج التنسيقات..."
         scope.launch {
-            val inspectStartedAt = System.nanoTime()
             try {
-                val info = withContext(Dispatchers.IO) {
-                    val cookieStartedAt = System.nanoTime()
-                    val cf = CookieVault.temporaryFile(context, prefs)
-                    Log.i("YTDownloadTiming", "inspect.cookies_prepare_ms=" + ((System.nanoTime() - cookieStartedAt) / 1_000_000))
-                    try {
-                        val req = YoutubeDLRequest(cleanUrl)
-                        if (cf != null) req.addOption("--cookies", cf.absolutePath)
-                        val getInfoStartedAt = System.nanoTime()
-                        try {
-                            YoutubeDL.getInstance().getInfo(req)
-                        } finally {
-                            Log.i("YTDownloadTiming", "inspect.get_info_ms=" + ((System.nanoTime() - getInfoStartedAt) / 1_000_000))
-                        }
-                    } finally { cf?.delete() }
-                }
-                val choicesStartedAt = System.nanoTime()
+                val info = withContext(Dispatchers.IO) { val cf = CookieVault.temporaryFile(context, prefs); try { val req = YoutubeDLRequest(cleanUrl); if (cf != null) req.addOption("--cookies", cf.absolutePath); YoutubeDL.getInstance().getInfo(req) } finally { cf?.delete() } }
                 val found = buildSmallestChoices(info)
-                Log.i("YTDownloadTiming", "inspect.build_choices_ms=" + ((System.nanoTime() - choicesStartedAt) / 1_000_000))
-                Log.i("YTDownloadTiming", "inspect.total_ms=" + ((System.nanoTime() - inspectStartedAt) / 1_000_000))
                 video = info
                 choices = found
                 status = if (found.isEmpty()) {
@@ -387,10 +371,8 @@ private fun YTDownloadScreen() {
         if (task.state == "completed" || task.state == "cancelled" || downloadJobs[task.id]?.isActive == true) return
         task.pauseRequested.set(false)
         downloadJobs[task.id] = scope.launch {
-            val taskQueuedAt = System.nanoTime()
             var completedOutput: File? = null
             downloadSemaphore.withPermit {
-                Log.i("YTDownloadTiming", "download.queue_wait_ms=" + ((System.nanoTime() - taskQueuedAt) / 1_000_000))
                 if (task.pauseRequested.get() || task.state == "cancelled") return@withPermit
                 task.state = "running"
                 task.detail = "جارٍ التنزيل..."
@@ -399,10 +381,7 @@ private fun YTDownloadScreen() {
                         val folder = downloadFolder()
                         if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
                         val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
-                        val cookieStartedAt = System.nanoTime()
                         val cf = CookieVault.temporaryFile(context, prefs)
-                        Log.i("YTDownloadTiming", "download.cookies_prepare_ms=" + ((System.nanoTime() - cookieStartedAt) / 1_000_000))
-                        var firstProgressLogged = false
                         try {
                             fun makeRequest(selector: String, outputSuffix: String): YoutubeDLRequest {
                                 return YoutubeDLRequest(task.sourceUrl).apply {
@@ -416,12 +395,7 @@ private fun YTDownloadScreen() {
                                     if (cf != null) addOption("--cookies", cf.absolutePath)
                                 }
                             }
-                            val executeStartedAt = System.nanoTime()
                             val progressCallback: (Float, Long, String) -> Unit = { pct, eta, line ->
-                                if (!firstProgressLogged) {
-                                    firstProgressLogged = true
-                                    Log.i("YTDownloadTiming", "download.first_progress_ms=" + ((System.nanoTime() - executeStartedAt) / 1_000_000))
-                                }
                                 task.progress = pct.coerceIn(0f, 100f)
                                 task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130)
                             }
@@ -821,10 +795,13 @@ private fun YTDownloadScreen() {
                         containerColor = panelColor
                     )
                 }
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().background(panelColor).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("home" to tr("الرئيسية", "Home"), "downloads" to tr("التنزيلات", "Downloads"), "files" to tr("ملفاتي", "My files"), "settings" to tr("الإعدادات", "Settings")).forEach { (key, label) ->
-                        TextButton(onClick = { page = key; if (key == "downloads" || key == "files") refreshFiles() }, modifier = Modifier.weight(1f)) {
-                            Text(label, color = if (page == key) accent else mutedText, fontSize = 11.sp, fontWeight = if (page == key) FontWeight.Bold else FontWeight.Normal)
+                Row(Modifier.fillMaxWidth().navigationBarsPadding().background(panelColor).padding(horizontal = 6.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    listOf(Triple("home", tr("الرئيسية", "Home"), Icons.Default.Home), Triple("downloads", tr("التحميلات", "Downloads"), Icons.Default.Download), Triple("files", tr("ملفاتي", "My files"), Icons.Default.Folder), Triple("settings", tr("الإعدادات", "Settings"), Icons.Default.Settings)).forEach { (key, label, icon) ->
+                        TextButton(onClick = { page = key; if (key == "downloads" || key == "files") refreshFiles() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 5.dp, horizontal = 2.dp)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Icon(icon, contentDescription = label, tint = if (page == key) accent else mutedText)
+                                Text(label, color = if (page == key) accent else mutedText, fontSize = 10.sp, fontWeight = if (page == key) FontWeight.Bold else FontWeight.Normal)
+                            }
                         }
                     }
                 }
