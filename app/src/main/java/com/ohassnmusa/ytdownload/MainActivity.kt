@@ -75,7 +75,7 @@ private data class DownloadedFile(val file: File, val uri: Uri = Uri.fromFile(fi
 
 private class DownloadTask(
     val id: String, val title: String, val thumbnail: String?, val sourceUrl: String,
-    val formatSelector: String, val qualityLabel: String, val estimatedBytes: Long
+    val formatSelector: String, val qualityLabel: String, val estimatedBytes: Long, val height: Int
 ) {
     var state by mutableStateOf("queued")
     var progress by mutableFloatStateOf(0f)
@@ -299,17 +299,34 @@ private fun YTDownloadScreen() {
                         val folder = downloadFolder()
                         if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
                         val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
-                        val request = YoutubeDLRequest(task.sourceUrl)
-                        request.addOption("-f", task.formatSelector)
-                        request.addOption("-o", File(folder, "$safeTitle-${task.qualityLabel}.%(ext)s").absolutePath)
-                        request.addOption("--no-mtime")
-                        request.addOption("--newline")
-                        request.addOption("--no-playlist")
-                        request.addOption("--windows-filenames")
-                        request.addOption("--continue")
                         val cf = CookieVault.temporaryFile(context, prefs)
-                        try { if (cf != null) request.addOption("--cookies", cf.absolutePath)
-                            YoutubeDL.getInstance().execute(request, task.id) { pct, eta, line -> task.progress = pct.coerceIn(0f, 100f); task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130) }
+                        try {
+                            fun makeRequest(selector: String, outputSuffix: String): YoutubeDLRequest {
+                                return YoutubeDLRequest(task.sourceUrl).apply {
+                                    addOption("-f", selector)
+                                    addOption("-o", File(folder, "$safeTitle-${task.qualityLabel}$outputSuffix.%(ext)s").absolutePath)
+                                    addOption("--no-mtime")
+                                    addOption("--newline")
+                                    addOption("--no-playlist")
+                                    addOption("--windows-filenames")
+                                    addOption("--continue")
+                                    if (cf != null) addOption("--cookies", cf.absolutePath)
+                                }
+                            }
+                            val progressCallback: (Float, Long, String) -> Unit = { pct, eta, line ->
+                                task.progress = pct.coerceIn(0f, 100f)
+                                task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130)
+                            }
+                            try {
+                                YoutubeDL.getInstance().execute(makeRequest(task.formatSelector, ""), task.id, progressCallback)
+                            } catch (first: Exception) {
+                                val message = first.message.orEmpty()
+                                if (!message.contains("Requested format is not available", ignoreCase = true)) throw first
+                                task.detail = "التنسيق المحدد لم يعد متاحاً؛ نجرب بديلاً للدقة نفسها..."
+                                task.progress = 0f
+                                val fallback = "bestvideo[height=${task.height}]+bestaudio/best[height=${task.height}]/best[height<=${task.height}]"
+                                YoutubeDL.getInstance().execute(makeRequest(fallback, "-fallback"), task.id, progressCallback)
+                            }
                         } finally { cf?.delete() }
                     }
                     task.progress = 100f
@@ -326,7 +343,7 @@ private fun YTDownloadScreen() {
 
     fun startDownload(choice: QualityChoice) {
         val info = video ?: return
-        val task = DownloadTask("yt-${UUID.randomUUID()}", info.title ?: "YouTube video", info.thumbnail, info.webpageUrl ?: url.trim(), choice.formatSelector, choice.label, choice.estimatedBytes)
+        val task = DownloadTask("yt-${UUID.randomUUID()}", info.title ?: "YouTube video", info.thumbnail, info.webpageUrl ?: url.trim(), choice.formatSelector, choice.label, choice.estimatedBytes, choice.height)
         downloadTasks.add(0, task)
         page = "downloads"
         launchTask(task)
