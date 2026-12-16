@@ -366,8 +366,8 @@ private fun YTDownloadScreen() {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     AsyncImage(model = info.thumbnail, contentDescription = "Video thumbnail", modifier = Modifier.fillMaxWidth().height(190.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                     Text(info.title ?: "فيديو YouTube", color = Color.White, fontWeight = FontWeight.Bold)
-                                    Text("القناة: ${info.uploader ?: "غير معروفة"}", color = Muted, fontSize = 12.sp)
-                                    Text("المدة: ${formatDuration(info.duration)}", color = Muted, fontSize = 12.sp)
+                                    Text(tr("القناة", "Channel") + ": ${info.uploader ?: tr("غير معروفة", "Unknown")}", color = Muted, fontSize = 12.sp)
+                                    Text(tr("المدة", "Duration") + ": ${formatDuration(info.duration)}", color = Muted, fontSize = 12.sp)
                                 }
                             }
                         }
