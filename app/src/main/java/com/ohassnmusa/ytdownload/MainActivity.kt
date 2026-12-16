@@ -506,7 +506,9 @@ private fun YTDownloadScreen() {
                             }
                         }
                         Column(Modifier.weight(1f).padding(16.dp)) {
-                            val hasMediaPermission = if (android.os.Build.VERSION.SDK_INT >= 33) context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED && context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED else context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            val hasMediaPermission = if (android.os.Build.VERSION.SDK_INT >= 33) {
+                                if (fileSection == "video") context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED else context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            } else context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
                             if (!hasMediaPermission) Button(onClick = { requestMediaAccess() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("السماح بعرض ملفات الهاتف", "Allow access to device media")) }
                             Text(tr("ملفاتي", "My files"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -626,6 +628,13 @@ private fun YTDownloadScreen() {
                                 Text("YT Download • Version 1.4.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Text(tr("تطبيق تنزيل يعتمد على yt-dlp وFFmpeg. قد تتعذر بعض الفيديوهات بسبب قيود المنصة أو تسجيل الدخول أو حماية المحتوى.", "Downloader powered by yt-dlp and FFmpeg. Some videos may be unavailable due to platform restrictions, login requirements, or content protection."), color = mutedText, fontSize = 12.sp)
+                                Button(onClick = {
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "YT Download - https://github.com/ohassnmusa-dev/YT-Download-")
+                                    }
+                                    context.startActivity(Intent.createChooser(share, tr("مشاركة التطبيق", "Share app")))
+                                }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("مشاركة التطبيق", "Share app")) }
                             }
                         }
                     }
