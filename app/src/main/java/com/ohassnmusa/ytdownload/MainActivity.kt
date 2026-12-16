@@ -549,32 +549,31 @@ private fun YTDownloadScreen() {
 
 private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
     val formats = info.formats ?: return emptyList()
-    val audioFormats = formats.filter {
-        it.vcodec == "none" && it.acodec != null && it.acodec != "none" && formatSizeBytes(it) > 0
-    }
+    val audioFormats = formats.filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && formatSizeBytes(it) > 0 }
     val smallestAudio = audioFormats.minByOrNull { formatSizeBytes(it) }
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
-        val candidates = formats.filter {
-            it.height == height && it.vcodec != null && it.vcodec != "none" &&
-                !it.formatId.isNullOrBlank() && formatSizeBytes(it) > 0
-        }.mapNotNull { format ->
-            val videoSize = formatSizeBytes(format)
-            val hasAudio = format.acodec != null && format.acodec != "none"
-            when {
-                hasAudio -> QualityChoice(height, "${height}p", format.formatId!!, videoSize)
-                smallestAudio != null -> QualityChoice(
-                    height, "${height}p", "${format.formatId}+${smallestAudio.formatId}",
-                    videoSize + formatSizeBytes(smallestAudio)
-                )
-                else -> null
-            }
+        val candidates = formats.filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() && formatSizeBytes(it) > 0 }
+            .mapNotNull { format ->
+                val videoSize = formatSizeBytes(format)
+                val hasAudio = format.acodec != null && format.acodec != "none"
+                when {
+                    hasAudio -> QualityChoice(height, "${height}p", format.formatId!!, videoSize)
+                    smallestAudio != null -> QualityChoice(height, "${height}p", "${format.formatId}+${smallestAudio.formatId}", videoSize + formatSizeBytes(smallestAudio))
+                    else -> null
+                }
+            }.distinctBy { it.formatSelector }.sortedBy { it.estimatedBytes }
+        val selected = when {
+            candidates.size <= 3 -> candidates
+            else -> listOf(candidates.last(), candidates[candidates.size / 2], candidates.first()).distinctBy { it.formatSelector }
         }
-        candidates.minByOrNull { it.estimatedBytes }?.let { result += it }
+        selected.forEachIndexed { index, choice ->
+            val tier = when { selected.size == 1 -> "Available"; selected.size == 2 && index == 0 -> "High"; selected.size == 2 -> "Low"; index == 0 -> "High"; index == 1 -> "Moderate"; else -> "Low" }
+            result += choice.copy(label = "${height}p • $tier")
+        }
     }
     return result
 }
-
 private fun formatSizeBytes(format: VideoFormat): Long =
     format.fileSize.takeIf { it > 0 } ?: format.fileSizeApproximate.takeIf { it > 0 } ?: 0L
 
