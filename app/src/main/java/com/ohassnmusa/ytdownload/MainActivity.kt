@@ -511,24 +511,40 @@ private fun YTDownloadScreen() {
 
                 when (page) {
                     "home" -> Column(
-                        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(22.dp)) {
-                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(tr("تنزيل فيديو", "Download video"), fontWeight = FontWeight.Bold, fontSize = 19.sp, color = foreground)
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(tr("مرحباً بك في YT Download", "Welcome to YT Download"), color = foreground, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                            Text(tr("حمّل فيديوهاتك المفضلة بسهولة وبالجودة التي تختارها", "Download your favorite videos in the quality you choose"), color = mutedText, fontSize = 12.sp)
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(24.dp)) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(Modifier.size(42.dp).background(accent.copy(alpha = 0.16f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Link, contentDescription = null, tint = accent)
+                                    }
+                                    Column {
+                                        Text(tr("ابدأ بتنزيل فيديو", "Start downloading"), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = foreground)
+                                        Text(tr("ألصق رابط YouTube في الحقل أدناه", "Paste a YouTube link below"), color = mutedText, fontSize = 11.sp)
+                                    }
+                                }
                                 OutlinedTextField(
                                     value = url, onValueChange = { url = it }, modifier = Modifier.fillMaxWidth(),
-                                    placeholder = { Text(tr("ألصق رابط YouTube هنا", "Paste a YouTube link")) },
-                                    leadingIcon = { Icon(Icons.Default.Link, null, tint = Emerald) },
-                                    singleLine = true, shape = RoundedCornerShape(14.dp)
+                                    placeholder = { Text(tr("https://www.youtube.com/...", "https://www.youtube.com/...")) },
+                                    leadingIcon = { Icon(Icons.Default.Link, null, tint = accent) },
+                                    singleLine = true, shape = RoundedCornerShape(16.dp)
                                 )
                                 Button(
                                     onClick = { inspectVideo() }, enabled = !busy && engineReady,
-                                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                                    modifier = Modifier.fillMaxWidth().height(54.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = buttonAccent),
-                                    shape = RoundedCornerShape(14.dp)
-                                ) { Text(if (busy) tr("يرجى الانتظار...", "Please wait...") else tr("فحص الرابط", "Inspect link"), color = Color.White, fontWeight = FontWeight.Bold) }
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (busy) tr("جارٍ فحص الرابط...", "Checking link...") else tr("فحص الرابط", "Check link"), color = Color.White, fontWeight = FontWeight.Bold)
+                                }
                                 Text(status, color = mutedText, fontSize = 12.sp)
                             }
                         }
