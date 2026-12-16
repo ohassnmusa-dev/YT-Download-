@@ -42,6 +42,11 @@ import com.yausername.youtubedl_android.mapper.VideoInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.io.File
 import java.util.Locale
 
@@ -59,6 +64,16 @@ private data class QualityChoice(
 )
 
 private data class DownloadedFile(val file: File)
+
+private class DownloadTask(
+    val id: String, val title: String, val thumbnail: String?, val sourceUrl: String,
+    val formatSelector: String, val qualityLabel: String, val estimatedBytes: Long
+) {
+    var state by mutableStateOf("queued")
+    var progress by mutableFloatStateOf(0f)
+    var detail by mutableStateOf("في قائمة الانتظار")
+    val pauseRequested = AtomicBoolean(false)
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +97,9 @@ private fun YTDownloadScreen() {
     var engineReady by remember { mutableStateOf(false) }
     var engineVersion by remember { mutableStateOf("جارٍ التحقق...") }
     var files by remember { mutableStateOf<List<DownloadedFile>>(emptyList()) }
+    val downloadTasks = remember { mutableStateListOf<DownloadTask>() }
+    val downloadJobs = remember { mutableMapOf<String, Job>() }
+    val downloadSemaphore = remember { Semaphore(2) }
     var fileSection by remember { mutableStateOf("video") }
     var selectedMedia by remember { mutableStateOf<File?>(null) }
     var updating by remember { mutableStateOf(false) }
@@ -159,48 +177,71 @@ private fun YTDownloadScreen() {
         }
     }
 
-    fun startDownload(choice: QualityChoice) {
-        val info = video ?: return
-        if (busy) return
-        busy = true
-        progress = 0f
-        progressLine = "بدء التنزيل..."
-        status = "جارٍ تنزيل ${choice.label}..."
-        scope.launch {
-            try {
-                val outputFolder = withContext(Dispatchers.IO) {
-                    val folder = downloadFolder()
-                    if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
-                    val safeTitle = (info.title ?: "video")
-                        .replace(Regex("""[\\\\/:*?"<>|]"""), "_")
-                        .take(120)
-                    val request = YoutubeDLRequest(info.webpageUrl ?: url.trim())
-                    request.addOption("-f", choice.formatSelector)
-                    request.addOption("-o", File(folder, "$safeTitle.%(ext)s").absolutePath)
-                    request.addOption("--no-mtime")
-                    request.addOption("--newline")
-                    request.addOption("--no-playlist")
-                    request.addOption("--windows-filenames")
-                    YoutubeDL.getInstance().execute(request, DOWNLOAD_PROCESS_ID) { pct, eta, line ->
-                        scope.launch {
-                            progress = pct.coerceIn(0f, 100f)
-                            progressLine = if (eta > 0) "${line.take(130)} • متبقٍ نحو ${eta}ث" else line.take(160)
+    fun launchTask(task: DownloadTask) {
+        if (task.state == "completed" || task.state == "cancelled" || downloadJobs[task.id]?.isActive == true) return
+        task.pauseRequested.set(false)
+        downloadJobs[task.id] = scope.launch {
+            downloadSemaphore.withPermit {
+                if (task.pauseRequested.get()) return@withPermit
+                task.state = "running"
+                task.detail = "جارٍ التنزيل..."
+                try {
+                    withContext(Dispatchers.IO) {
+                        val folder = downloadFolder()
+                        if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
+                        val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
+                        val request = YoutubeDLRequest(task.sourceUrl)
+                        request.addOption("-f", task.formatSelector)
+                        request.addOption("-o", File(folder, "$safeTitle.%(ext)s").absolutePath)
+                        request.addOption("--no-mtime")
+                        request.addOption("--newline")
+                        request.addOption("--no-playlist")
+                        request.addOption("--windows-filenames")
+                        request.addOption("--continue")
+                        YoutubeDL.getInstance().execute(request, task.id) { pct, eta, line ->
+                            task.progress = pct.coerceIn(0f, 100f)
+                            task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130)
                         }
                     }
-                    folder
+                    task.progress = 100f
+                    task.state = "completed"
+                    task.detail = "اكتمل التنزيل"
+                    refreshFiles()
+                } catch (e: Exception) {
+                    if (task.pauseRequested.get()) { task.state = "paused"; task.detail = "متوقف مؤقتاً — يمكن الاستمرار" }
+                    else if (task.state != "cancelled") { task.state = "failed"; task.detail = friendlyError(e) }
                 }
-                progress = 100f
-                status = "اكتمل التنزيل بنجاح."
-                refreshFiles()
-                page = "downloads"
-            } catch (e: Exception) {
-                status = if (e.message?.contains("Canceled", true) == true) "تم إلغاء التنزيل." else "فشل التنزيل: ${friendlyError(e)}"
-            } finally {
-                busy = false
             }
         }
     }
 
+    fun startDownload(choice: QualityChoice) {
+        val info = video ?: return
+        val task = DownloadTask("yt-${UUID.randomUUID()}", info.title ?: "YouTube video", info.thumbnail, info.webpageUrl ?: url.trim(), choice.formatSelector, choice.label, choice.estimatedBytes)
+        downloadTasks.add(0, task)
+        page = "downloads"
+        launchTask(task)
+    }
+
+    fun pauseTask(task: DownloadTask) {
+        if (task.state != "running") return
+        task.pauseRequested.set(true)
+        task.detail = "جارٍ إيقاف العملية لحفظ الجزء المنزّل..."
+        scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
+    }
+
+    fun resumeTask(task: DownloadTask) {
+        if (task.state != "paused" && task.state != "failed" && task.state != "queued") return
+        task.detail = "جارٍ استئناف التنزيل من الجزء المحفوظ..."
+        launchTask(task)
+    }
+
+    fun cancelTask(task: DownloadTask) {
+        task.pauseRequested.set(false)
+        task.state = "cancelled"
+        task.detail = "تم إلغاء التنزيل"
+        scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
+    }
     fun cancelDownload() {
         scope.launch(Dispatchers.IO) {
             YoutubeDL.getInstance().destroyProcessById(DOWNLOAD_PROCESS_ID)
