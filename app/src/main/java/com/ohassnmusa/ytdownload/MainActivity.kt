@@ -331,7 +331,7 @@ private fun YTDownloadScreen() {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("home" to tr("الرئيسية", "Home"), "downloads" to tr("التنزيلات", "Downloads"), "files" to tr("ملفاتي", "My files"), "settings" to tr("الإعدادات", "Settings")).forEach { (key, label) ->
                         Button(
-                            onClick = { page = key; if (key == "downloads") refreshFiles() },
+                            onClick = { page = key; if (key == "downloads" || key == "files") refreshFiles() },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.buttonColors(containerColor = if (page == key) accent else panelColor),
                             contentPadding = PaddingValues(vertical = 10.dp)
@@ -462,7 +462,7 @@ private fun YTDownloadScreen() {
                                                 Text(item.displayName, color = foreground, maxLines = 2, fontWeight = FontWeight.SemiBold)
                                                 Text(formatSize(item.sizeBytes), color = mutedText, fontSize = 11.sp)
                                             }
-                                            Text(tr("تشغيل", "Play"), color = accent, fontSize = 12.sp)
+                                            Text(if (selectedMedia?.uri == item.uri) tr("يعمل الآن", "Playing now") else tr("تشغيل", "Play"), color = if (selectedMedia?.uri == item.uri) accent else mutedText, fontSize = 12.sp)
                                         }
                                     }
                                 }
@@ -481,6 +481,19 @@ private fun YTDownloadScreen() {
                                         setOnPreparedListener { it.start() }
                                     }
                                 }, modifier = Modifier.fillMaxWidth().weight(1f))
+                            } else if (mediaFile != null) {
+                                DisposableEffect(mediaFile.uri) {
+                                    val player = MediaPlayer()
+                                    audioPlayer.value = player
+                                    player.setOnPreparedListener { it.start(); audioIsPlaying = true }
+                                    player.setOnCompletionListener { audioIsPlaying = false }
+                                    runCatching { player.setDataSource(context, mediaFile.uri); player.prepareAsync() }
+                                    onDispose { runCatching { player.release() }; audioPlayer.value = null; audioIsPlaying = false }
+                                }
+                                Text(tr("يتم تشغيل الملف الصوتي داخل التطبيق", "Playing audio inside the app"), color = mutedText)
+                                Button(onClick = { audioPlayer.value?.let { if (it.isPlaying) { it.pause(); audioIsPlaying = false } else { it.start(); audioIsPlaying = true } } }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) {
+                                    Text(if (audioIsPlaying) tr("إيقاف مؤقت", "Pause") else tr("استمرار", "Resume"))
+                                }
                             }
                             OutlinedButton(onClick = { page = "files" }, modifier = Modifier.fillMaxWidth()) { Text(tr("العودة إلى ملفاتي", "Back to My files")) }
                         }
