@@ -120,7 +120,7 @@ private fun YTDownloadScreen() {
     var conversionBusy by remember { mutableStateOf(false) }
     var conversionStatus by remember { mutableStateOf("") }
     var conversionInput by remember { mutableStateOf<Uri?>(null) }
-    val conversionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { conversionInput = uri; conversionStatus = tr("تم اختيار الفيديو. اضغط بدء التحويل.", "Video selected. Tap convert to begin.") } }
+    val conversionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { conversionInput = uri; conversionStatus = "تم اختيار الفيديو / Video selected" } }
     val audioPlayer = remember { mutableStateOf<MediaPlayer?>(null) }
     var updating by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
