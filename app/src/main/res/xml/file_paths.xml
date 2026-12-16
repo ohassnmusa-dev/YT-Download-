@@ -2,4 +2,5 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <external-files-path name="app_downloads" path="Download/YT Download/" />
     <files-path name="internal_downloads" path="YT Download/" />
+    <cache-path name="shared_apk" path="." />
 </paths>
