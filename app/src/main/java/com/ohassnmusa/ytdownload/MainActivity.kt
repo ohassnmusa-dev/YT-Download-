@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Delete
@@ -245,9 +246,8 @@ private fun YTDownloadScreen() {
         if (collections.isNotEmpty()) {
             collections.forEach { (collection, kind) ->
                 runCatching {
-                    val selection = if (android.os.Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH + " = ?" else null
-                    val relativePath = if (kind == "video") Environment.DIRECTORY_MOVIES + "/YT Download/" else Environment.DIRECTORY_MUSIC + "/YT Download/"
-                    context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATA), selection, if (selection != null) arrayOf(relativePath) else null, MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
+                    // Query the full device media collection, not only YT Download folders.
+                    context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATA), null, null, MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
                         val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                         val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                         val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
@@ -462,10 +462,14 @@ private fun YTDownloadScreen() {
         scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
     }
     fun cancelDownload() {
-        scope.launch(Dispatchers.IO) {
-            YoutubeDL.getInstance().destroyProcessById(DOWNLOAD_PROCESS_ID)
-        }
-        status = "جارٍ إيقاف التنزيل..."
+        // Clear the busy UI immediately; stop the native process asynchronously.
+        busy = false
+        progress = 0f
+        progressLine = ""
+        status = "تم إلغاء الفحص."
+        video = null
+        choices = emptyList()
+        scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(DOWNLOAD_PROCESS_ID) } }
     }
 
     fun updateEngine() {
@@ -548,6 +552,16 @@ private fun YTDownloadScreen() {
                                 Text(status, color = mutedText, fontSize = 12.sp)
                             }
                         }
+                        if (video == null && !busy) {
+                            Box(Modifier.fillMaxWidth().height(190.dp).background(panelColor, RoundedCornerShape(22.dp)), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(Modifier.size(76.dp).background(accent.copy(alpha = 0.14f), RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = accent, modifier = Modifier.size(42.dp))
+                                    }
+                                    Text(tr("هنا تظهر تفاصيل الفيديو", "Video details will appear here"), color = mutedText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                         video?.let { info ->
                             Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark), shape = RoundedCornerShape(18.dp)) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -574,7 +588,6 @@ private fun YTDownloadScreen() {
                     "downloads" -> Column(Modifier.weight(1f).padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(tr("التنزيلات", "Downloads"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            Text(tr("حتى عمليتين بالتزامن", "Up to 2 at once"), color = mutedText, fontSize = 11.sp)
                             IconButton(onClick = { refreshFiles() }) { Icon(Icons.Default.Refresh, "تحديث", tint = accent) }
                         }
                         if (downloadTasks.isEmpty()) {
@@ -734,7 +747,7 @@ private fun YTDownloadScreen() {
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(tr("تحويل الفيديو إلى M4A", "Extract audio to M4A"), color = foreground, fontWeight = FontWeight.Bold)
+                                Text(tr("تحويل الفيديو إلى AAC", "Convert video to AAC"), color = foreground, fontWeight = FontWeight.Bold)
                                 Text(tr("اختر فيديو لاستخراج مساره الصوتي وحفظه بصيغة AAC", "Choose a video to extract its audio track and save it as AAC."), color = mutedText, fontSize = 12.sp)
                                 OutlinedButton(onClick = { conversionLauncher.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth()) { Text(tr("اختيار فيديو", "Choose video")) }
                                 if (conversionInput != null) Text(conversionInput.toString().takeLast(48), color = mutedText, fontSize = 10.sp)
