@@ -365,7 +365,26 @@ private fun YTDownloadScreen() {
                                 Text("يحتوي المحرك على QuickJS مدمجًا لتشغيل JavaScript المطلوب لبعض منصات الفيديو.", color = Muted, fontSize = 11.sp)
                             }
                         }
-                        Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {\n                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {\n                                Text("مظهر التطبيق", color = foreground, fontWeight = FontWeight.Bold)\n                                Text("الثيم الأساسي", color = mutedText, fontSize = 12.sp)\n                                listOf("emerald" to "Emerald • أخضر", "ocean" to "Ocean • أزرق", "purple" to "Purple • بنفسجي", "light" to "Light • فاتح").forEach { (key, label) ->\n                                    Row(Modifier.fillMaxWidth().clickable { selectedTheme = key; saveAppearance() }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {\n                                        RadioButton(selected = selectedTheme == key, onClick = { selectedTheme = key; saveAppearance() }, colors = RadioButtonDefaults.colors(selectedColor = accent))\n                                        Text(label, color = foreground)\n                                    }\n                                }\n                                Divider(color = mutedText.copy(alpha = 0.25f))\n                                Text("لون الأزرار", color = mutedText, fontSize = 12.sp)\n                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {\n                                    listOf("green" to "أخضر", "blue" to "أزرق", "red" to "أحمر").forEach { (key, label) ->\n                                        Button(onClick = { buttonColor = key; saveAppearance() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = when (key) { "blue" -> Color(0xFF287BFF); "red" -> Color(0xFFE53945); else -> Color(0xFF13B86A) }), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label, color = Color.White, fontSize = 12.sp) }\n                                    }\n                                }\n                            }\n                        }\n                        Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
+                        Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("مظهر التطبيق", color = foreground, fontWeight = FontWeight.Bold)
+                                Text("الثيم الأساسي", color = mutedText, fontSize = 12.sp)
+                                listOf("emerald" to "Emerald • أخضر", "ocean" to "Ocean • أزرق", "purple" to "Purple • بنفسجي", "light" to "Light • فاتح").forEach { (key, label) ->
+                                    Row(Modifier.fillMaxWidth().clickable { selectedTheme = key; saveAppearance() }.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(selected = selectedTheme == key, onClick = { selectedTheme = key; saveAppearance() }, colors = RadioButtonDefaults.colors(selectedColor = accent))
+                                        Text(label, color = foreground)
+                                    }
+                                }
+                                Divider(color = mutedText.copy(alpha = 0.25f))
+                                Text("لون الأزرار", color = mutedText, fontSize = 12.sp)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("green" to "أخضر", "blue" to "أزرق", "red" to "أحمر").forEach { (key, label) ->
+                                        Button(onClick = { buttonColor = key; saveAppearance() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = when (key) { "blue" -> Color(0xFF287BFF); "red" -> Color(0xFFE53945); else -> Color(0xFF13B86A) }), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(label, color = Color.White, fontSize = 12.sp) }
+                                    }
+                                }
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("حول التطبيق", color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("YT Download • الإصدار 1.2.0", color = Muted, fontSize = 12.sp)
