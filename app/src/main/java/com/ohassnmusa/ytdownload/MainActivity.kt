@@ -121,6 +121,19 @@ private fun YTDownloadScreen() {
     var conversionStatus by remember { mutableStateOf("") }
     var conversionInput by remember { mutableStateOf<Uri?>(null) }
     val conversionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { conversionInput = uri; conversionStatus = "تم اختيار الفيديو / Video selected" } }
+    var cookieStatus by remember { mutableStateOf(if (CookieVault.hasCookies(prefs)) tr("ملف Cookies محفوظ ومشفّر", "Encrypted cookies saved") else tr("لم تتم إضافة Cookies", "No cookies imported")) }
+    val cookieLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Cannot read file")
+                    require(raw.contains("# Netscape HTTP Cookie File") || raw.contains("# HTTP Cookie File")) { "Invalid cookies.txt format" }
+                    CookieVault.save(prefs, raw)
+                }
+                cookieStatus = tr("تم حفظ Cookies مشفّرة.", "Cookies encrypted and saved.")
+            } catch (e: Exception) { cookieStatus = friendlyError(e) }
+        }
+    }
     val audioPlayer = remember { mutableStateOf<MediaPlayer?>(null) }
     var updating by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
@@ -255,7 +268,7 @@ private fun YTDownloadScreen() {
         status = "جارٍ فحص الفيديو واستخراج التنسيقات..."
         scope.launch {
             try {
-                val info = withContext(Dispatchers.IO) { YoutubeDL.getInstance().getInfo(cleanUrl) }
+                val info = withContext(Dispatchers.IO) { val cf = CookieVault.temporaryFile(context, prefs); try { val req = YoutubeDLRequest(cleanUrl); if (cf != null) req.addOption("--cookies", cf.absolutePath); YoutubeDL.getInstance().getInfo(req) } finally { cf?.delete() } }
                 val found = buildSmallestChoices(info)
                 video = info
                 choices = found
@@ -293,10 +306,10 @@ private fun YTDownloadScreen() {
                         request.addOption("--no-playlist")
                         request.addOption("--windows-filenames")
                         request.addOption("--continue")
-                        YoutubeDL.getInstance().execute(request, task.id) { pct, eta, line ->
-                            task.progress = pct.coerceIn(0f, 100f)
-                            task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130)
-                        }
+                        val cf = CookieVault.temporaryFile(context, prefs)
+                        try { if (cf != null) request.addOption("--cookies", cf.absolutePath)
+                            YoutubeDL.getInstance().execute(request, task.id) { pct, eta, line -> task.progress = pct.coerceIn(0f, 100f); task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130) }
+                        } finally { cf?.delete() }
                     }
                     task.progress = 100f
                     task.state = "completed"
@@ -630,6 +643,12 @@ private fun YTDownloadScreen() {
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(tr("تسجيل الدخول وملف Cookies", "Sign-in & Cookies"), color = foreground, fontWeight = FontWeight.Bold)
+                                Text(tr("سجّل الدخول إلى YouTube في المتصفح ثم استورد ملف cookies.txt. لا تدخل كلمة مرور Google هنا.", "Sign in to YouTube in your browser, then import cookies.txt. Never enter your Google password here."), color = mutedText, fontSize = 12.sp)
+                                OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))) }, modifier = Modifier.fillMaxWidth()) { Text(tr("فتح YouTube", "Open YouTube")) }
+                                Button(onClick = { cookieLauncher.launch(arrayOf("text/*", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth()) { Text(tr("استيراد cookies.txt", "Import cookies.txt")) }
+                                Text(cookieStatus, color = mutedText, fontSize = 12.sp)
+                                OutlinedButton(onClick = { CookieVault.clear(prefs); cookieStatus = tr("تم حذف Cookies", "Cookies deleted") }) { Text(tr("حذف Cookies", "Delete cookies")) }
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("YT Download • Version 1.4.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
