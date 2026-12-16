@@ -121,6 +121,14 @@ private fun YTDownloadScreen() {
     var conversionStatus by remember { mutableStateOf("") }
     var conversionInput by remember { mutableStateOf<Uri?>(null) }
     val conversionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { conversionInput = uri; conversionStatus = "تم اختيار الفيديو / Video selected" } }
+    val audioPlayer = remember { mutableStateOf<MediaPlayer?>(null) }
+    var updating by remember { mutableStateOf(false) }
+    val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
+    var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "emerald") ?: "emerald") }
+    var buttonColor by remember { mutableStateOf(prefs.getString("button_color", "green") ?: "green") }
+    var language by remember { mutableStateOf(prefs.getString("language", "ar") ?: "ar") }
+    fun tr(ar: String, en: String) = if (language == "ar") ar else en
+
     var cookieStatus by remember { mutableStateOf(if (CookieVault.hasCookies(prefs)) tr("ملف Cookies محفوظ ومشفّر", "Encrypted cookies saved") else tr("لم تتم إضافة Cookies", "No cookies imported")) }
     val cookieLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -134,13 +142,6 @@ private fun YTDownloadScreen() {
             } catch (e: Exception) { cookieStatus = friendlyError(e) }
         }
     }
-    val audioPlayer = remember { mutableStateOf<MediaPlayer?>(null) }
-    var updating by remember { mutableStateOf(false) }
-    val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
-    var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "emerald") ?: "emerald") }
-    var buttonColor by remember { mutableStateOf(prefs.getString("button_color", "green") ?: "green") }
-    var language by remember { mutableStateOf(prefs.getString("language", "ar") ?: "ar") }
-    fun tr(ar: String, en: String) = if (language == "ar") ar else en
     val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
     val pageBackground = if (selectedTheme == "light") Color(0xFFF3F7F4) else when (selectedTheme) { "ocean" -> Color(0xFF071321); "purple" -> Color(0xFF130D1D); else -> Background }
     val panelColor = if (selectedTheme == "light") Color.White else when (selectedTheme) { "ocean" -> Color(0xFF10263D); "purple" -> Color(0xFF251936); else -> SurfaceDark }
