@@ -128,12 +128,41 @@ private fun YTDownloadScreen() {
     )
 
     fun refreshFiles() {
-        files = downloadFolder().listFiles()
-            ?.filter { it.isFile && it.length() > 0L }
-            ?.sortedByDescending { it.lastModified() }
-            ?.map { DownloadedFile(it) } ?: emptyList()
+        val found = mutableListOf<DownloadedFile>()
+        downloadFolder().listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { found.add(DownloadedFile(it)) }
+        val videoPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val audioPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val legacyPermission = android.os.Build.VERSION.SDK_INT <= 32 && context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (videoPermission || audioPermission || legacyPermission) {
+            val collections = mutableListOf<Pair<Uri, String>>()
+            if (videoPermission || legacyPermission) collections.add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI to "video")
+            if (audioPermission || legacyPermission) collections.add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI to "audio")
+            collections.forEach { (collection, kind) ->
+                runCatching {
+                    context.contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATA), null, null, MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { cursor ->
+                        val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                        val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                        val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                        val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                        while (cursor.moveToNext()) {
+                            val mediaUri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(idCol))
+                            val name = cursor.getString(nameCol) ?: "media"
+                            val size = cursor.getLong(sizeCol)
+                            val filePath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                            found.add(DownloadedFile(File(filePath ?: name), mediaUri, name, size, kind))
+                        }
+                    }
+                }
+            }
+        }
+        files = found.distinctBy { it.uri.toString() }.sortedByDescending { it.file.lastModified() }
     }
 
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshFiles() }
+    fun requestMediaAccess() {
+        val permissions = if (android.os.Build.VERSION.SDK_INT >= 33) arrayOf(android.Manifest.permission.READ_MEDIA_VIDEO, android.Manifest.permission.READ_MEDIA_AUDIO) else arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+        mediaPermissionLauncher.launch(permissions)
+    }
     LaunchedEffect(Unit) {
         try {
             withContext(Dispatchers.IO) {
