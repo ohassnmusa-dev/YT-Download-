@@ -46,3 +46,11 @@ GitHub Actions builds an APK for `arm64-v8a`. A signed Release APK is produced b
 - Ordered automatic playlist playback.
 - Background playback service with lock-screen/notification media controls.
 - Playback continues when the app is left or the screen is off.
+
+
+## Version 1.8.0
+- Rebuilt the video player with minimal auto-hiding controls, seek gestures, speed control, compact brightness adjustment, lock mode, and resume position.
+- Search metadata is prefetched concurrently for visible results.
+- Each resolution now exposes only its smallest available format.
+- Audio playback notifications show track names and playback stops cleanly at the end of the queue.
+- The downloader engine and format download execution path remain unchanged.
