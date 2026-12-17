@@ -24,6 +24,22 @@ import android.widget.VideoView
 import android.widget.MediaController
 import coil.compose.AsyncImage
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Close
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -126,6 +142,7 @@ private fun YTDownloadScreen() {
     var searchResults by remember { mutableStateOf<List<VideoSearchResult>>(emptyList()) }
     val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<VideoInfo, List<QualityChoice>>>() }
     val prefetchJobs = remember { mutableMapOf<String, Job>() }
+    val prefetchSemaphore = remember { Semaphore(3) }
     var openFormatsAfterInspect by remember { mutableStateOf(false) }
     var inspectRequestId by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -145,6 +162,11 @@ private fun YTDownloadScreen() {
     var audioIsPlaying by remember { mutableStateOf(false) }
     var videoIsPlaying by remember { mutableStateOf(true) }
     var videoResumePosition by remember { mutableIntStateOf(0) }
+    var videoPosition by remember { mutableIntStateOf(0) }
+    var videoDuration by remember { mutableIntStateOf(0) }
+    var showPlayerControls by remember { mutableStateOf(true) }
+    var showBrightnessPanel by remember { mutableStateOf(false) }
+    var playerLocked by remember { mutableStateOf(false) }
     var videoSpeed by remember { mutableFloatStateOf(1f) }
     var activeVideoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
@@ -475,18 +497,21 @@ private fun YTDownloadScreen() {
                     if (requestId != inspectRequestId) return@launch
                     searchResults = foundResults
                     status = if (foundResults.isEmpty()) "لم نعثر على نتائج. جرّب كلمات بحث أخرى." else "تم العثور على ${foundResults.size} نتائج. جارٍ تجهيز بيانات أول نتيجتين..."
-                    foundResults.take(2).forEach { result ->
+                    // Prepare metadata for every visible result concurrently, with a small cap.
+                    foundResults.forEach { result ->
                         if (prefetchedVideoInfo.containsKey(result.url) || prefetchJobs[result.url]?.isActive == true) return@forEach
                         val job = scope.launch {
-                            runCatching {
-                                fetchVideoInfo(result.url, "yt-prefetch-${result.url.hashCode()}")
-                            }.onSuccess { cached ->
-                                prefetchedVideoInfo[result.url] = cached
+                            prefetchSemaphore.withPermit {
+                                runCatching {
+                                    fetchVideoInfo(result.url, "yt-prefetch-${result.url.hashCode()}")
+                                }.onSuccess { cached ->
+                                    prefetchedVideoInfo[result.url] = cached
+                                }
                             }
                         }
                         prefetchJobs[result.url] = job
                     }
-                    if (foundResults.isNotEmpty()) status = "ظهرت النتائج. يتم تجهيز معلومات أول نتيجتين مسبقاً..."
+                    if (foundResults.isNotEmpty()) status = "ظهرت النتائج. يتم تجهيز معلوماتها مسبقاً في الخلفية..."
                 } else {
                     val cached = prefetchedVideoInfo[queryOrUrl]
                     val (info, found) = if (cached != null) {
@@ -942,96 +967,182 @@ private fun YTDownloadScreen() {
                     "player" -> {
                         val mediaFile = selectedMedia
                         if (mediaFile != null && mediaFile.mediaKind != "audio") {
-                            if (videoLandscape) {
-                                Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
-                                    key(videoLandscape, mediaFile.uri) {
-                                        AndroidView(factory = { ctx ->
+                            val activity = context as? android.app.Activity
+                            LaunchedEffect(mediaFile.uri, page) {
+                                while (page == "player") {
+                                    videoViewRef?.let { view ->
+                                        if (view.duration > 0) videoDuration = view.duration
+                                        if (view.isPlaying) {
+                                            videoPosition = view.currentPosition
+                                            videoResumePosition = view.currentPosition
+                                        }
+                                    }
+                                    delay(450)
+                                }
+                            }
+                            LaunchedEffect(showPlayerControls, videoIsPlaying, playerLocked) {
+                                if (showPlayerControls && videoIsPlaying && !playerLocked) {
+                                    delay(3200)
+                                    showPlayerControls = false
+                                    showBrightnessPanel = false
+                                }
+                            }
+                            DisposableEffect(mediaFile.uri) {
+                                onDispose {
+                                    videoViewRef?.let { view ->
+                                        videoResumePosition = runCatching { view.currentPosition }.getOrDefault(videoResumePosition)
+                                        runCatching { view.pause() }
+                                    }
+                                    videoViewRef = null
+                                    activeVideoPlayer = null
+                                }
+                            }
+                            Box(
+                                Modifier.weight(1f).fillMaxWidth().background(Color.Black)
+                                    .pointerInput(mediaFile.uri, playerLocked) {
+                                        detectTapGestures(
+                                            onTap = {
+                                                if (!playerLocked) showPlayerControls = !showPlayerControls
+                                            },
+                                            onDoubleTap = { offset ->
+                                                if (!playerLocked) {
+                                                    val view = videoViewRef
+                                                    if (view != null) {
+                                                        val delta = if (offset.x < size.width / 2f) -10000 else 10000
+                                                        view.seekTo((view.currentPosition + delta).coerceAtLeast(0))
+                                                        videoPosition = view.currentPosition
+                                                        showPlayerControls = true
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                            ) {
+                                key(videoLandscape, mediaFile.uri) {
+                                    AndroidView(
+                                        factory = { ctx ->
                                             VideoView(ctx).apply {
                                                 keepScreenOn = true
-                                                setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
                                                 setVideoURI(mediaFile.uri)
                                                 setOnPreparedListener { player ->
                                                     activeVideoPlayer = player
-                                                    if (videoResumePosition > 0) player.seekTo(videoResumePosition)
-                                                    if (videoIsPlaying) player.start() else player.pause()
+                                                    videoDuration = player.duration
+                                                    if (videoResumePosition > 0) seekTo(videoResumePosition)
+                                                    runCatching { player.playbackParams = player.playbackParams.setSpeed(videoSpeed) }
+                                                    if (videoIsPlaying) start() else pause()
+                                                }
+                                                setOnCompletionListener {
+                                                    videoIsPlaying = false
+                                                    videoPosition = 0
+                                                    videoResumePosition = 0
+                                                    prefs.edit().remove("resume_${mediaFile.uri}").apply()
+                                                    showPlayerControls = true
                                                 }
                                             }.also { videoViewRef = it }
-                                        }, modifier = Modifier.fillMaxSize())
-                                    }
-                                    Column(
-                                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                                            .background(Color.Black.copy(alpha = 0.62f)).padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                            TextButton(onClick = { videoViewRef?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)) } }) { Text("-10s") }
-                                            TextButton(onClick = { videoViewRef?.let { if (it.isPlaying) { it.pause(); videoIsPlaying = false } else { it.start(); videoIsPlaying = true } } }) { Text(if (videoIsPlaying) tr("إيقاف", "Pause") else tr("تشغيل", "Play")) }
-                                            TextButton(onClick = { videoViewRef?.let { it.seekTo(it.currentPosition + 10000) } }) { Text("+10s") }
-                                            TextButton(onClick = {
-                                                videoResumePosition = videoViewRef?.currentPosition ?: videoResumePosition
-                                                videoLandscape = false
-                                                (context as? android.app.Activity)?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                            }) { Text(tr("عمودي", "Portrait")) }
-                                        }
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(tr("الإضاءة", "Brightness"), color = Color.White, fontSize = 11.sp)
-                                            Slider(value = playerBrightness, onValueChange = { value ->
-                                                playerBrightness = value
-                                                (context as? android.app.Activity)?.let { activity ->
-                                                    val params = activity.window.attributes
-                                                    params.screenBrightness = value
-                                                    activity.window.attributes = params
-                                                }
-                                            }, valueRange = 0.1f..1f, modifier = Modifier.weight(1f))
-                                        }
-                                    }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                 }
-                            } else {
-                                Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(mediaFile.displayName, color = foreground, fontWeight = FontWeight.Bold)
-                                    key(videoLandscape, mediaFile.uri) {
-                                        AndroidView(factory = { ctx ->
-                                            VideoView(ctx).apply {
-                                                keepScreenOn = true
-                                                setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
-                                                setVideoURI(mediaFile.uri)
-                                                setOnPreparedListener { player -> activeVideoPlayer = player; player.start(); videoIsPlaying = true }
-                                            }.also { videoViewRef = it }
-                                        }, modifier = Modifier.fillMaxWidth().weight(1f))
-                                    }
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedButton(onClick = { videoViewRef?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)) } }) { Text("-10s") }
-                                        Button(onClick = { videoViewRef?.let { if (it.isPlaying) { it.pause(); videoIsPlaying = false } else { it.start(); videoIsPlaying = true } } }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(if (videoIsPlaying) tr("إيقاف مؤقت", "Pause") else tr("تشغيل", "Play")) }
-                                        OutlinedButton(onClick = { videoViewRef?.let { it.seekTo(it.currentPosition + 10000) } }) { Text("+10s") }
-                                        OutlinedButton(onClick = { videoSpeed = if (videoSpeed >= 2f) 1f else videoSpeed + 0.25f; activeVideoPlayer?.let { player -> runCatching { player.playbackParams = player.playbackParams.setSpeed(videoSpeed) } } }) { Text("${videoSpeed}x") }
-                                    }
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(tr("الإضاءة", "Brightness"), color = mutedText, fontSize = 12.sp)
-                                        Slider(value = playerBrightness, onValueChange = { value ->
-                                            playerBrightness = value
-                                            (context as? android.app.Activity)?.let { activity ->
-                                                val params = activity.window.attributes
-                                                params.screenBrightness = value
-                                                activity.window.attributes = params
+                                if (playerLocked) {
+                                    IconButton(
+                                        onClick = { playerLocked = false; showPlayerControls = true },
+                                        modifier = Modifier.align(Alignment.CenterStart).padding(10.dp)
+                                            .background(Color.Black.copy(alpha = 0.48f), RoundedCornerShape(50))
+                                    ) { Icon(Icons.Default.LockOpen, "Unlock", tint = Color.White) }
+                                } else if (showPlayerControls || !videoIsPlaying) {
+                                    Column(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f))) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            IconButton(onClick = { page = "files" }) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
+                                            Text(mediaFile.displayName, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                            IconButton(onClick = { playerLocked = true; showPlayerControls = false; showBrightnessPanel = false }) {
+                                                Icon(Icons.Default.Lock, "Lock controls", tint = Color.White)
                                             }
-                                        }, valueRange = 0.1f..1f, modifier = Modifier.weight(1f))
-                                        TextButton(onClick = {
-                                            playerBrightness = 0.75f
-                                            (context as? android.app.Activity)?.let { activity ->
-                                                val params = activity.window.attributes
-                                                params.screenBrightness = -1f
-                                                activity.window.attributes = params
+                                            IconButton(onClick = { showBrightnessPanel = !showBrightnessPanel }) {
+                                                Icon(Icons.Default.Brightness6, "Brightness", tint = Color.White)
                                             }
-                                        }) { Text(tr("افتراضي", "Auto")) }
+                                            IconButton(onClick = {
+                                                videoResumePosition = videoViewRef?.currentPosition ?: videoResumePosition
+                                                videoLandscape = !videoLandscape
+                                                activity?.requestedOrientation = if (videoLandscape) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                                            }) { Icon(Icons.Default.ScreenRotation, "Rotate", tint = Color.White) }
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        if (showBrightnessPanel) {
+                                            Row(
+                                                Modifier.align(Alignment.End).padding(horizontal = 14.dp, vertical = 4.dp)
+                                                    .widthIn(max = 210.dp).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(18.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Default.Brightness6, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                                Slider(
+                                                    value = playerBrightness,
+                                                    onValueChange = { value ->
+                                                        playerBrightness = value
+                                                        activity?.let { a ->
+                                                            val params = a.window.attributes
+                                                            params.screenBrightness = value
+                                                            a.window.attributes = params
+                                                        }
+                                                    },
+                                                    valueRange = 0.1f..1f,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                IconButton(onClick = { showBrightnessPanel = false }) { Icon(Icons.Default.Close, null, tint = Color.White) }
+                                            }
+                                        }
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            IconButton(onClick = { videoViewRef?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)) }; showPlayerControls = true }) {
+                                                Icon(Icons.Default.Replay10, "Back 10 seconds", tint = Color.White, modifier = Modifier.size(32.dp))
+                                            }
+                                            Spacer(Modifier.width(26.dp))
+                                            IconButton(onClick = {
+                                                videoViewRef?.let { view ->
+                                                    if (view.isPlaying) { view.pause(); videoIsPlaying = false }
+                                                    else { view.start(); videoIsPlaying = true }
+                                                }
+                                                showPlayerControls = true
+                                            }, modifier = Modifier.size(58.dp).background(accent, RoundedCornerShape(50))) {
+                                                Icon(if (videoIsPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", tint = Color.Black, modifier = Modifier.size(34.dp))
+                                            }
+                                            Spacer(Modifier.width(26.dp))
+                                            IconButton(onClick = { videoViewRef?.let { it.seekTo((it.currentPosition + 10000).coerceAtMost(videoDuration)) }; showPlayerControls = true }) {
+                                                Icon(Icons.Default.Forward10, "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(32.dp))
+                                            }
+                                        }
+                                        Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.48f)).padding(horizontal = 14.dp, vertical = 6.dp)) {
+                                            Slider(
+                                                value = videoPosition.toFloat().coerceIn(0f, videoDuration.coerceAtLeast(1).toFloat()),
+                                                onValueChange = { value -> videoPosition = value.toInt() },
+                                                onValueChangeFinished = { videoViewRef?.seekTo(videoPosition); videoResumePosition = videoPosition },
+                                                valueRange = 0f..videoDuration.coerceAtLeast(1).toFloat(),
+                                                modifier = Modifier.fillMaxWidth().height(28.dp)
+                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text("${formatDuration(videoPosition / 1000)} / ${formatDuration(videoDuration / 1000)}", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                                TextButton(onClick = {
+                                                    videoSpeed = when { videoSpeed >= 2f -> 0.5f; videoSpeed >= 1.5f -> 2f; videoSpeed >= 1f -> 1.5f; else -> 1f }
+                                                    activeVideoPlayer?.let { runCatching { it.playbackParams = it.playbackParams.setSpeed(videoSpeed) } }
+                                                }) {
+                                                    Icon(Icons.Default.Speed, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("${videoSpeed}x", color = Color.White, fontSize = 11.sp)
+                                                }
+                                                TextButton(onClick = {
+                                                    videoResumePosition = videoViewRef?.currentPosition ?: videoResumePosition
+                                                    prefs.edit().putInt("resume_${mediaFile.uri}", videoResumePosition).apply()
+                                                    page = "files"
+                                                }) { Text(tr("حفظ وخروج", "Save & exit"), color = Color.White, fontSize = 11.sp) }
+                                            }
+                                        }
                                     }
-                                    Button(onClick = {
-                                        videoResumePosition = videoViewRef?.currentPosition ?: videoResumePosition
-                                        videoLandscape = true
-                                        (context as? android.app.Activity)?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                    }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) {
-                                        Text(tr("ملء الشاشة أفقياً", "Landscape full screen"))
-                                    }
-                                    OutlinedButton(onClick = { page = "files" }, modifier = Modifier.fillMaxWidth()) { Text(tr("العودة إلى ملفاتي", "Back to My files")) }
                                 }
                             }
                         } else if (mediaFile != null) {
