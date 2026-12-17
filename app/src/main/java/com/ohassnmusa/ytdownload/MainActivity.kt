@@ -701,7 +701,7 @@ private fun YTDownloadScreen() {
                                     }
                                     Column {
                                         Text(tr("ابدأ بتنزيل فيديو", "Start downloading"), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = foreground)
-                                        Text(tr("ألصق رابطاً أو اكتب اسم الفيديو للبحث في YouTube", "Paste a YouTube link below"), color = mutedText, fontSize = 11.sp)
+                                        Text(tr("ألصق رابطاً أو اكتب اسم الفيديو للبحث في YouTube", "Paste a link or type a video name to search YouTube"), color = mutedText, fontSize = 11.sp)
                                     }
                                 }
                                 OutlinedTextField(
@@ -718,7 +718,7 @@ private fun YTDownloadScreen() {
                                 ) {
                                     Icon(Icons.Default.Download, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(if (busy) tr("جارٍ فحص الرابط...", "Checking link...") else if (url.trim().contains("://") || url.trim().startsWith("www.", ignoreCase = true)) tr("فحص الرابط", "Check link") else tr("بحث في YouTube", "Search YouTube"), color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text(if (busy) tr("جارٍ البحث أو الفحص...", "Searching or checking...") else if (url.trim().contains("://") || url.trim().startsWith("www.", ignoreCase = true)) tr("فحص الرابط", "Check link") else tr("بحث في YouTube", "Search YouTube"), color = Color.White, fontWeight = FontWeight.Bold)
                                 }
                                 Text(status, color = mutedText, fontSize = 12.sp)
                             }
@@ -782,7 +782,7 @@ private fun YTDownloadScreen() {
                             }
                         }
                         if (busy) {
-                            LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth(), color = Emerald)
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Emerald)
                             Text("${progress.toInt()}%  ${progressLine}", color = Muted, fontSize = 11.sp)
                             OutlinedButton(onClick = { cancelDownload() }, modifier = Modifier.fillMaxWidth()) {
                                 Text("إلغاء التنزيل", color = Color(0xFFFF7777))
