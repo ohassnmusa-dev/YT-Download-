@@ -1,6 +1,7 @@
 ## Version 1.6.0
 - Display each resolution label (1080p, 720p, 480p, 360p, 240p, 144p) in the format chooser.
 - Rebuild the video player when entering landscape and show a dedicated full-screen landscape layout.
+- Preserve the current playback position and play/pause state when switching between portrait and landscape.
 - Fix selecting a YouTube search result so the selected video's exact URL is inspected rather than a stale search-field value.
 - Prefetch metadata and available formats for the first two search results while the results list is displayed; use cached data immediately when ready.
 - Skip yt-dlp format availability probes during metadata extraction to reduce information-fetch latency.
