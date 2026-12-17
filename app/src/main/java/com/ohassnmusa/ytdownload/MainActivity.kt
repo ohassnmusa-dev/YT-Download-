@@ -1022,7 +1022,6 @@ private fun YTDownloadScreen() {
                             }
                         }
                     }
-                    }
                     else -> Column(
                         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
