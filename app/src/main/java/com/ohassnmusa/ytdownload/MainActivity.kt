@@ -1,6 +1,8 @@
 package com.ohassnmusa.ytdownload
 
 import android.content.Intent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
 import android.provider.MediaStore
 import android.media.MediaPlayer
 import android.media.MediaExtractor
@@ -15,6 +17,7 @@ import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.ui.viewinterop.AndroidView
 import android.widget.VideoView
@@ -147,7 +150,6 @@ private fun YTDownloadScreen() {
     var conversionStatus by remember { mutableStateOf("") }
     var conversionInput by remember { mutableStateOf<Uri?>(null) }
     val conversionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) { conversionInput = uri; conversionStatus = "تم اختيار الفيديو / Video selected" } }
-    val audioPlayer = remember { mutableStateOf<MediaPlayer?>(null) }
     var activeAudioUri by remember { mutableStateOf<Uri?>(null) }
     var playerBrightness by remember { mutableFloatStateOf(0.75f) }
     var videoLandscape by remember { mutableStateOf(false) }
@@ -656,35 +658,24 @@ private fun YTDownloadScreen() {
         }
     }
 
-    // Keep audio playback alive while navigating between app pages.
-    DisposableEffect(selectedMedia?.uri, selectedMedia?.mediaKind) {
-        val mediaFile = selectedMedia
-        val player = if (mediaFile?.mediaKind == "audio") MediaPlayer() else null
-        if (player != null && mediaFile != null) {
-            audioPlayer.value = player
-            activeAudioUri = mediaFile.uri
-            player.setOnPreparedListener {
-                it.start()
-                audioIsPlaying = true
+    // Audio is owned by AudioPlaybackService, not by this Compose screen.
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: Intent?) {
+                if (intent?.action == AudioPlaybackService.ACTION_STATE) {
+                    audioIsPlaying = intent.getBooleanExtra(AudioPlaybackService.EXTRA_IS_PLAYING, false)
+                    activeAudioUri = intent.getStringExtra(AudioPlaybackService.EXTRA_CURRENT_URI)
+                        ?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+                }
             }
-            player.setOnCompletionListener { audioIsPlaying = false }
-            player.setOnErrorListener { _, _, _ ->
-                audioIsPlaying = false
-                true
-            }
-            runCatching {
-                player.setDataSource(context, mediaFile.uri)
-                player.prepareAsync()
-            }.onFailure { audioIsPlaying = false }
         }
-        onDispose {
-            if (player != null) {
-                runCatching { player.release() }
-                if (audioPlayer.value === player) audioPlayer.value = null
-                audioIsPlaying = false
-            }
-            if (mediaFile?.mediaKind == "audio") activeAudioUri = null
-        }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(AudioPlaybackService.ACTION_STATE), ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    fun sendAudioCommand(action: String) {
+        val intent = Intent(context, AudioPlaybackService::class.java).setAction(action)
+        ContextCompat.startForegroundService(context, intent)
     }
 
     LaunchedEffect(page) {
@@ -895,13 +886,43 @@ private fun YTDownloadScreen() {
                                     TextButton(onClick = { fileSort = key }) { Text(label, color = if (fileSort == key) accent else mutedText, fontSize = 11.sp) }
                                 }
                             }
+                            if (fileSection == "audio" && activeAudioUri != null) {
+                                val currentTrack = files.firstOrNull { it.uri == activeAudioUri }
+                                Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(16.dp)) {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(tr("يعمل الآن", "NOW PLAYING"), color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            Text(currentTrack?.displayName ?: tr("ملف صوتي", "Audio track"), color = foreground, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        IconButton(onClick = { sendAudioCommand(AudioPlaybackService.ACTION_PREVIOUS) }) { Icon(Icons.Default.Refresh, contentDescription = tr("السابق", "Previous"), tint = accent) }
+                                        IconButton(onClick = { sendAudioCommand(if (audioIsPlaying) AudioPlaybackService.ACTION_PAUSE else AudioPlaybackService.ACTION_PLAY) }) { Text(if (audioIsPlaying) "Ⅱ" else "▶", color = accent, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                                        IconButton(onClick = { sendAudioCommand(AudioPlaybackService.ACTION_NEXT) }) { Icon(Icons.Default.Download, contentDescription = tr("التالي", "Next"), tint = accent) }
+                                    }
+                                }
+                            }
                             if (visibleFiles.isEmpty()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(tr("لا توجد ملفات في هذا القسم", "No files in this section"), color = mutedText) }
                             } else {
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
                                     items(visibleFiles, key = { it.uri.toString() }) { item ->
                                         val isActiveAudio = activeAudioUri == item.uri
-                                        Row(Modifier.fillMaxWidth().background(if (isActiveAudio && audioIsPlaying) accent.copy(alpha = 0.12f) else panelColor, RoundedCornerShape(14.dp)).clickable { selectedMedia = item; page = "player" }.padding(12.dp),
+                                        Row(Modifier.fillMaxWidth().background(if (isActiveAudio && audioIsPlaying) accent.copy(alpha = 0.12f) else panelColor, RoundedCornerShape(14.dp)).clickable {
+                                            if (fileSection == "audio") {
+                                                val playlist = visibleFiles.filter { it.mediaKind == "audio" || it.file.extension.lowercase(Locale.ROOT) in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac") }
+                                                val selectedIndex = playlist.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+                                                val command = Intent(context, AudioPlaybackService::class.java)
+                                                    .setAction(AudioPlaybackService.ACTION_SET_QUEUE)
+                                                    .putStringArrayListExtra(AudioPlaybackService.EXTRA_URIS, ArrayList(playlist.map { it.uri.toString() }))
+                                                    .putExtra(AudioPlaybackService.EXTRA_INDEX, selectedIndex)
+                                                ContextCompat.startForegroundService(context, command)
+                                                selectedMedia = item
+                                                activeAudioUri = item.uri
+                                                audioIsPlaying = true
+                                            } else {
+                                                selectedMedia = item
+                                                page = "player"
+                                            }
+                                        }.padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically) {
                                             Icon(if (fileSection == "video") Icons.Default.Download else Icons.Default.Share, null, tint = accent)
                                             Spacer(Modifier.width(10.dp))
@@ -1015,7 +1036,7 @@ private fun YTDownloadScreen() {
                             Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(mediaFile.displayName, color = foreground, fontWeight = FontWeight.Bold)
                                 Text(tr("يستمر تشغيل الأغنية أثناء التنقل بين صفحات التطبيق", "Audio keeps playing while navigating between app pages"), color = mutedText)
-                                Button(onClick = { audioPlayer.value?.let { if (it.isPlaying) { it.pause(); audioIsPlaying = false } else { it.start(); audioIsPlaying = true } } }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) {
+                                Button(onClick = { sendAudioCommand(if (audioIsPlaying) AudioPlaybackService.ACTION_PAUSE else AudioPlaybackService.ACTION_PLAY) }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) {
                                     Text(if (audioIsPlaying) tr("إيقاف مؤقت", "Pause") else tr("استمرار", "Resume"))
                                 }
                                 OutlinedButton(onClick = { page = "files" }, modifier = Modifier.fillMaxWidth()) { Text(tr("العودة إلى ملفاتي", "Back to My files")) }
