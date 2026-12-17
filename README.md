@@ -54,3 +54,8 @@ GitHub Actions builds an APK for `arm64-v8a`. A signed Release APK is produced b
 - Each resolution now exposes only its smallest available format.
 - Audio playback notifications show track names and playback stops cleanly at the end of the queue.
 - The downloader engine and format download execution path remain unchanged.
+
+
+## Version 1.8.1
+- Selecting a search result now waits for its existing background metadata prefetch instead of cancelling and repeating the same lookup.
+- Cancelling a search also stops pending result-prefetch jobs.
