@@ -40,3 +40,9 @@ GitHub Actions builds an APK for `arm64-v8a`. A signed Release APK is produced b
 - yt-dlp + QuickJS runtime + FFmpeg
 
 <!-- [signed-release] -->
+
+## Version 1.7.0
+- Inline audio playback from the My Files page.
+- Ordered automatic playlist playback.
+- Background playback service with lock-screen/notification media controls.
+- Playback continues when the app is left or the screen is off.
