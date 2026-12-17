@@ -88,6 +88,7 @@ class AudioPlaybackService : Service() {
         isPlaying = false
         releasePlayer()
         val next = MediaPlayer()
+        next.setWakeMode(this, android.os.PowerManager.PARTIAL_WAKE_LOCK)
         player = next
         try {
             next.setAudioAttributes(
