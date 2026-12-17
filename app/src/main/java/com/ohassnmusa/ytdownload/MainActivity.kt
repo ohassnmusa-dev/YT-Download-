@@ -699,17 +699,18 @@ private fun YTDownloadScreen() {
     MaterialTheme(colorScheme = if (selectedTheme == "light") lightColorScheme(primary = accent, background = pageBackground, surface = panelColor) else darkColorScheme(primary = accent, background = pageBackground, surface = panelColor)) {
         Surface(Modifier.fillMaxSize(), color = pageBackground) {
             Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AsyncImage(model = R.drawable.yt_download_icon, contentDescription = "YT Download", modifier = Modifier.size(46.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = foreground)
-                        Text(tr("تنزيل الفيديوهات", "Video downloader"), color = mutedText, fontSize = 12.sp)
+                if (!(page == "player" && videoLandscape)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AsyncImage(model = R.drawable.yt_download_icon, contentDescription = "YT Download", modifier = Modifier.size(46.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("YT DOWNLOAD", fontSize = 21.sp, fontWeight = FontWeight.Black, color = foreground)
+                            Text(tr("تنزيل الفيديوهات", "Video downloader"), color = mutedText, fontSize = 12.sp)
+                        }
                     }
-
                 }
 
                 when (page) {
@@ -913,66 +914,105 @@ private fun YTDownloadScreen() {
                         }
                     }
                     "player" -> {
-                        Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(selectedMedia?.displayName ?: tr("المشغل", "Player"), color = foreground, fontWeight = FontWeight.Bold)
-                            val mediaFile = selectedMedia
-                            if (mediaFile != null && mediaFile.mediaKind != "audio") {
-                                AndroidView(factory = { ctx ->
-                                    VideoView(ctx).apply {
-                                        keepScreenOn = true
-                                        setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
-                                        setVideoURI(mediaFile.uri)
-                                        setOnPreparedListener { player -> activeVideoPlayer = player; player.start(); videoIsPlaying = true }
-                                    }.also { videoViewRef = it }
-                                }, modifier = Modifier.fillMaxWidth().weight(1f))
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedButton(onClick = { videoViewRef?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)) } }) { Text("-10s") }
-                                    Button(onClick = { videoViewRef?.let { if (it.isPlaying) { it.pause(); videoIsPlaying = false } else { it.start(); videoIsPlaying = true } } }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(if (videoIsPlaying) tr("إيقاف مؤقت", "Pause") else tr("تشغيل", "Play")) }
-                                    OutlinedButton(onClick = { videoViewRef?.let { it.seekTo(it.currentPosition + 10000) } }) { Text("+10s") }
-                                    OutlinedButton(onClick = { videoSpeed = if (videoSpeed >= 2f) 1f else videoSpeed + 0.25f; activeVideoPlayer?.let { player -> runCatching { player.playbackParams = player.playbackParams.setSpeed(videoSpeed) } } }) { Text("${videoSpeed}x") }
+                        val mediaFile = selectedMedia
+                        if (mediaFile != null && mediaFile.mediaKind != "audio") {
+                            if (videoLandscape) {
+                                Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+                                    key(videoLandscape, mediaFile.uri) {
+                                        AndroidView(factory = { ctx ->
+                                            VideoView(ctx).apply {
+                                                keepScreenOn = true
+                                                setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
+                                                setVideoURI(mediaFile.uri)
+                                                setOnPreparedListener { player -> activeVideoPlayer = player; player.start(); videoIsPlaying = true }
+                                            }.also { videoViewRef = it }
+                                        }, modifier = Modifier.fillMaxSize())
+                                    }
+                                    Column(
+                                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                            .background(Color.Black.copy(alpha = 0.62f)).padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                                            TextButton(onClick = { videoViewRef?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)) } }) { Text("-10s") }
+                                            TextButton(onClick = { videoViewRef?.let { if (it.isPlaying) { it.pause(); videoIsPlaying = false } else { it.start(); videoIsPlaying = true } } }) { Text(if (videoIsPlaying) tr("إيقاف", "Pause") else tr("تشغيل", "Play")) }
+                                            TextButton(onClick = { videoViewRef?.let { it.seekTo(it.currentPosition + 10000) } }) { Text("+10s") }
+                                            TextButton(onClick = {
+                                                videoLandscape = false
+                                                (context as? android.app.Activity)?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                                            }) { Text(tr("عمودي", "Portrait")) }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(tr("الإضاءة", "Brightness"), color = Color.White, fontSize = 11.sp)
+                                            Slider(value = playerBrightness, onValueChange = { value ->
+                                                playerBrightness = value
+                                                (context as? android.app.Activity)?.let { activity ->
+                                                    val params = activity.window.attributes
+                                                    params.screenBrightness = value
+                                                    activity.window.attributes = params
+                                                }
+                                            }, valueRange = 0.1f..1f, modifier = Modifier.weight(1f))
+                                        }
+                                    }
                                 }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(tr("الإضاءة", "Brightness"), color = mutedText, fontSize = 12.sp)
-                                    Slider(
-                                        value = playerBrightness,
-                                        onValueChange = { value ->
+                            } else {
+                                Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(mediaFile.displayName, color = foreground, fontWeight = FontWeight.Bold)
+                                    key(videoLandscape, mediaFile.uri) {
+                                        AndroidView(factory = { ctx ->
+                                            VideoView(ctx).apply {
+                                                keepScreenOn = true
+                                                setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
+                                                setVideoURI(mediaFile.uri)
+                                                setOnPreparedListener { player -> activeVideoPlayer = player; player.start(); videoIsPlaying = true }
+                                            }.also { videoViewRef = it }
+                                        }, modifier = Modifier.fillMaxWidth().weight(1f))
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedButton(onClick = { videoViewRef?.let { it.seekTo((it.currentPosition - 10000).coerceAtLeast(0)) } }) { Text("-10s") }
+                                        Button(onClick = { videoViewRef?.let { if (it.isPlaying) { it.pause(); videoIsPlaying = false } else { it.start(); videoIsPlaying = true } } }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(if (videoIsPlaying) tr("إيقاف مؤقت", "Pause") else tr("تشغيل", "Play")) }
+                                        OutlinedButton(onClick = { videoViewRef?.let { it.seekTo(it.currentPosition + 10000) } }) { Text("+10s") }
+                                        OutlinedButton(onClick = { videoSpeed = if (videoSpeed >= 2f) 1f else videoSpeed + 0.25f; activeVideoPlayer?.let { player -> runCatching { player.playbackParams = player.playbackParams.setSpeed(videoSpeed) } } }) { Text("${videoSpeed}x") }
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text(tr("الإضاءة", "Brightness"), color = mutedText, fontSize = 12.sp)
+                                        Slider(value = playerBrightness, onValueChange = { value ->
                                             playerBrightness = value
                                             (context as? android.app.Activity)?.let { activity ->
                                                 val params = activity.window.attributes
                                                 params.screenBrightness = value
                                                 activity.window.attributes = params
                                             }
-                                        },
-                                        valueRange = 0.1f..1f,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(onClick = {
-                                        playerBrightness = 0.75f
-                                        (context as? android.app.Activity)?.let { activity ->
-                                            val params = activity.window.attributes
-                                            params.screenBrightness = -1f
-                                            activity.window.attributes = params
-                                        }
-                                    }) { Text(tr("افتراضي", "Auto")) }
+                                        }, valueRange = 0.1f..1f, modifier = Modifier.weight(1f))
+                                        TextButton(onClick = {
+                                            playerBrightness = 0.75f
+                                            (context as? android.app.Activity)?.let { activity ->
+                                                val params = activity.window.attributes
+                                                params.screenBrightness = -1f
+                                                activity.window.attributes = params
+                                            }
+                                        }) { Text(tr("افتراضي", "Auto")) }
+                                    }
+                                    Button(onClick = {
+                                        videoLandscape = true
+                                        (context as? android.app.Activity)?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                    }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) {
+                                        Text(tr("ملء الشاشة أفقياً", "Landscape full screen"))
+                                    }
+                                    OutlinedButton(onClick = { page = "files" }, modifier = Modifier.fillMaxWidth()) { Text(tr("العودة إلى ملفاتي", "Back to My files")) }
                                 }
-                                Button(
-                                    onClick = {
-                                        videoLandscape = !videoLandscape
-                                        (context as? android.app.Activity)?.requestedOrientation =
-                                            if (videoLandscape) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)
-                                ) { Text(if (videoLandscape) tr("الوضع العمودي", "Portrait") else tr("ملء الشاشة أفقياً", "Landscape")) }
-                            } else if (mediaFile != null) {
+                            }
+                        } else if (mediaFile != null) {
+                            Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(mediaFile.displayName, color = foreground, fontWeight = FontWeight.Bold)
                                 Text(tr("يستمر تشغيل الأغنية أثناء التنقل بين صفحات التطبيق", "Audio keeps playing while navigating between app pages"), color = mutedText)
                                 Button(onClick = { audioPlayer.value?.let { if (it.isPlaying) { it.pause(); audioIsPlaying = false } else { it.start(); audioIsPlaying = true } } }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) {
                                     Text(if (audioIsPlaying) tr("إيقاف مؤقت", "Pause") else tr("استمرار", "Resume"))
                                 }
+                                OutlinedButton(onClick = { page = "files" }, modifier = Modifier.fillMaxWidth()) { Text(tr("العودة إلى ملفاتي", "Back to My files")) }
                             }
-                            OutlinedButton(onClick = { page = "files" }, modifier = Modifier.fillMaxWidth()) { Text(tr("العودة إلى ملفاتي", "Back to My files")) }
                         }
+                    }
                     }
                     else -> Column(
                         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
@@ -1090,7 +1130,7 @@ private fun YTDownloadScreen() {
                         containerColor = panelColor
                     )
                 }
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().background(panelColor).padding(horizontal = 6.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (!(page == "player" && videoLandscape)) Row(Modifier.fillMaxWidth().navigationBarsPadding().background(panelColor).padding(horizontal = 6.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     listOf(Triple("home", tr("الرئيسية", "Home"), Icons.Default.Home), Triple("downloads", tr("التحميلات", "Downloads"), Icons.Default.Download), Triple("files", tr("ملفاتي", "My files"), Icons.Default.Folder), Triple("settings", tr("الإعدادات", "Settings"), Icons.Default.Settings)).forEach { (key, label, icon) ->
                         TextButton(onClick = { page = key; if (key == "downloads" || key == "files") refreshFiles() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 5.dp, horizontal = 2.dp)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
