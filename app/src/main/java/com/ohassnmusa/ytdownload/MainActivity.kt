@@ -119,6 +119,8 @@ private fun YTDownloadScreen() {
     var video by remember { mutableStateOf<VideoInfo?>(null) }
     var choices by remember { mutableStateOf<List<QualityChoice>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<VideoSearchResult>>(emptyList()) }
+    val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<VideoInfo, List<QualityChoice>>>() }
+    val prefetchJobs = remember { mutableMapOf<String, Job>() }
     var openFormatsAfterInspect by remember { mutableStateOf(false) }
     var inspectRequestId by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -374,8 +376,29 @@ private fun YTDownloadScreen() {
         }
     }
 
-    fun inspectVideo() {
-        val queryOrUrl = url.trim()
+    suspend fun fetchVideoInfo(videoUrl: String, processId: String): Pair<VideoInfo, List<QualityChoice>> =
+        withContext(Dispatchers.IO) {
+            val cf = CookieVault.temporaryFile(context, prefs)
+            try {
+                val request = YoutubeDLRequest(videoUrl).apply {
+                    addOption("--dump-single-json")
+                    addOption("--no-playlist")
+                    addOption("--skip-download")
+                    addOption("--no-warnings")
+                    addOption("--socket-timeout", "15")
+                    addOption("--extractor-retries", "1")
+                    if (cf != null) addOption("--cookies", cf.absolutePath)
+                }
+                val response = YoutubeDL.getInstance().execute(request, processId)
+                val info = YoutubeDL.objectMapper.readValue(response.out, VideoInfo::class.java)
+                info to buildSmallestChoices(info)
+            } finally {
+                cf?.delete()
+            }
+        }
+
+    fun inspectVideo(input: String = url, showFormatsOnComplete: Boolean = false) {
+        val queryOrUrl = input.trim()
         val host = runCatching { Uri.parse(queryOrUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
         val youtubeHosts = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com")
         val isYoutubeLink = host in youtubeHosts
@@ -389,6 +412,7 @@ private fun YTDownloadScreen() {
 
         inspectRequestId += 1
         val requestId = inspectRequestId
+        openFormatsAfterInspect = showFormatsOnComplete
         busy = true
         video = null
         choices = emptyList()
@@ -401,13 +425,16 @@ private fun YTDownloadScreen() {
                     val foundResults = withContext(Dispatchers.IO) {
                         val cf = CookieVault.temporaryFile(context, prefs)
                         try {
-                            val request = YoutubeDLRequest("ytsearch8:$queryOrUrl").apply {
+                            val request = YoutubeDLRequest("ytsearch6:$queryOrUrl").apply {
                                 addOption("--dump-single-json")
                                 addOption("--flat-playlist")
                                 addOption("--skip-download")
                                 addOption("--no-warnings")
                                 addOption("--ignore-errors")
-                                addOption("--playlist-end", "8")
+                                addOption("--playlist-end", "6")
+                                addOption("--socket-timeout", "12")
+                                addOption("--extractor-retries", "1")
+                                addOption("--retries", "1")
                                 if (cf != null) addOption("--cookies", cf.absolutePath)
                             }
                             val response = YoutubeDL.getInstance().execute(request, VIDEO_SEARCH_PROCESS_ID)
@@ -440,27 +467,28 @@ private fun YTDownloadScreen() {
                     }
                     if (requestId != inspectRequestId) return@launch
                     searchResults = foundResults
-                    status = if (foundResults.isEmpty()) "لم نعثر على نتائج. جرّب كلمات بحث أخرى." else "تم العثور على ${foundResults.size} نتائج. اختر فيديو لعرض الجودات."
-                } else {
-                    status = "جارٍ فحص الفيديو واستخراج التنسيقات..."
-                    val info = withContext(Dispatchers.IO) {
-                        val cf = CookieVault.temporaryFile(context, prefs)
-                        try {
-                            val request = YoutubeDLRequest(queryOrUrl).apply {
-                                addOption("--dump-single-json")
-                                addOption("--no-playlist")
-                                addOption("--skip-download")
-                                addOption("--no-warnings")
-                                if (cf != null) addOption("--cookies", cf.absolutePath)
+                    status = if (foundResults.isEmpty()) "لم نعثر على نتائج. جرّب كلمات بحث أخرى." else "تم العثور على ${foundResults.size} نتائج. جارٍ تجهيز بيانات أول نتيجتين..."
+                    foundResults.take(2).forEach { result ->
+                        if (prefetchedVideoInfo.containsKey(result.url) || prefetchJobs[result.url]?.isActive == true) return@forEach
+                        val job = scope.launch {
+                            runCatching {
+                                fetchVideoInfo(result.url, "yt-prefetch-${result.url.hashCode()}")
+                            }.onSuccess { cached ->
+                                prefetchedVideoInfo[result.url] = cached
                             }
-                            val response = YoutubeDL.getInstance().execute(request, VIDEO_INFO_PROCESS_ID)
-                            YoutubeDL.objectMapper.readValue(response.out, VideoInfo::class.java)
-                        } finally {
-                            cf?.delete()
                         }
+                        prefetchJobs[result.url] = job
+                    }
+                    if (foundResults.isNotEmpty()) status = "ظهرت النتائج. يتم تجهيز معلومات أول نتيجتين مسبقاً..."
+                } else {
+                    val cached = prefetchedVideoInfo[queryOrUrl]
+                    val (info, found) = if (cached != null) {
+                        cached
+                    } else {
+                        status = "جارٍ فحص الفيديو واستخراج التنسيقات..."
+                        fetchVideoInfo(queryOrUrl, VIDEO_INFO_PROCESS_ID)
                     }
                     if (requestId != inspectRequestId) return@launch
-                    val found = buildSmallestChoices(info)
                     video = info
                     choices = found
                     status = if (found.isEmpty()) {
@@ -730,8 +758,17 @@ private fun YTDownloadScreen() {
                                     Card(
                                         modifier = Modifier.fillMaxWidth().clickable {
                                             url = result.url
-                                            openFormatsAfterInspect = true
-                                            inspectVideo()
+                                            prefetchJobs[result.url]?.cancel()
+                                            val cached = prefetchedVideoInfo[result.url]
+                                            if (cached != null) {
+                                                video = cached.first
+                                                choices = cached.second
+                                                openFormatsAfterInspect = false
+                                                showFormatsDialog = cached.second.isNotEmpty()
+                                                status = "تم تجهيز الفيديو مسبقاً. اختر الجودة."
+                                            } else {
+                                                inspectVideo(result.url, true)
+                                            }
                                         },
                                         colors = CardDefaults.cardColors(containerColor = panelColor),
                                         shape = RoundedCornerShape(16.dp)
@@ -1022,7 +1059,7 @@ private fun YTDownloadScreen() {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 AsyncImage(model = video?.thumbnail, contentDescription = "Video thumbnail", modifier = Modifier.fillMaxWidth().height(150.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                                 Text(video?.title ?: tr("الفيديو", "Video"), color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
-                                Text(tr("اختر التنسيق", "Choose format"), color = mutedText, fontSize = 13.sp)
+                                Text(tr("اختر الدقة والجودة", "Choose resolution and quality"), color = mutedText, fontSize = 13.sp)
                             }
                         },
                         text = {
@@ -1030,7 +1067,9 @@ private fun YTDownloadScreen() {
                                 listOf(1080, 720, 480, 360, 240, 144).forEach { height ->
                                     val rowChoices = choices.filter { it.height == height }
                                     if (rowChoices.isNotEmpty()) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("${height}p", color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             rowChoices.forEach { choice ->
                                                 Button(onClick = { showFormatsDialog = false; startDownload(choice) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 3.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = panelColor)) {
                                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1038,6 +1077,7 @@ private fun YTDownloadScreen() {
                                                         Text((if (choice.approximateSize) "~" else "") + formatSize(choice.estimatedBytes), color = mutedText, fontSize = 9.sp)
                                                     }
                                                 }
+                                            }
                                             }
                                         }
                                     }
