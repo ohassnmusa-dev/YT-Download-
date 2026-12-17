@@ -206,7 +206,8 @@ private fun YTDownloadScreen() {
                 cookieStatus = tr("تم حفظ Cookies مشفّرة.", "Cookies encrypted and saved.")
             } catch (e: Exception) { cookieStatus = friendlyError(e) }
         }
-    }    val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
+    }
+    val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
     val pageBackground = if (selectedTheme == "light") Color(0xFFF3F7F4) else when (selectedTheme) { "ocean" -> Color(0xFF071321); "purple" -> Color(0xFF130D1D); else -> Background }
     val panelColor = if (selectedTheme == "light") Color.White else when (selectedTheme) { "ocean" -> Color(0xFF10263D); "purple" -> Color(0xFF251936); else -> SurfaceDark }
     val foreground = if (selectedTheme == "light") Color(0xFF17231C) else Color.White
