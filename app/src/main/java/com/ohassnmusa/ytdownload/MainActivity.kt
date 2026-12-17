@@ -18,6 +18,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
 import androidx.compose.ui.viewinterop.AndroidView
 import android.widget.VideoView
@@ -33,7 +35,6 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Forward10
@@ -705,14 +706,21 @@ private fun YTDownloadScreen() {
         ContextCompat.startForegroundService(context, intent)
     }
 
-    LaunchedEffect(page) {
-        if (page != "player") {
-            videoLandscape = false
-            (context as? android.app.Activity)?.let { activity ->
-                activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                val params = activity.window.attributes
-                params.screenBrightness = -1f
-                activity.window.attributes = params
+    LaunchedEffect(page, videoLandscape) {
+        (context as? android.app.Activity)?.let { activity ->
+            val insets = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+            if (page == "player" && videoLandscape) {
+                insets.hide(WindowInsetsCompat.Type.systemBars())
+                insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                insets.show(WindowInsetsCompat.Type.systemBars())
+                if (page != "player") {
+                    videoLandscape = false
+                    activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    val params = activity.window.attributes
+                    params.screenBrightness = -1f
+                    activity.window.attributes = params
+                }
             }
         }
     }
@@ -999,6 +1007,7 @@ private fun YTDownloadScreen() {
                                 onDispose {
                                     videoViewRef?.let { view ->
                                         videoResumePosition = runCatching { view.currentPosition }.getOrDefault(videoResumePosition)
+                                        prefs.edit().putInt("resume_${mediaFile.uri}", videoResumePosition).apply()
                                         runCatching { view.pause() }
                                     }
                                     videoViewRef = null
@@ -1224,7 +1233,7 @@ private fun YTDownloadScreen() {
                                 Text(cookieStatus, color = mutedText, fontSize = 12.sp)
                                 OutlinedButton(onClick = { CookieVault.clear(prefs); cookieStatus = tr("تم حذف Cookies", "Cookies deleted") }) { Text(tr("حذف Cookies", "Delete cookies")) }
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("YT Download • Version 1.4.0", color = mutedText, fontSize = 12.sp)
+                                Text("YT Download • Version 1.8.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Button(onClick = {
                                     runCatching {
