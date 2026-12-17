@@ -859,7 +859,8 @@ private fun YTDownloadScreen() {
                             } else {
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
                                     items(visibleFiles, key = { it.uri.toString() }) { item ->
-                                        Row(Modifier.fillMaxWidth().background(panelColor, RoundedCornerShape(14.dp)).clickable { selectedMedia = item; page = "player" }.padding(12.dp),
+                                        val isActiveAudio = activeAudioUri == item.uri
+                                        Row(Modifier.fillMaxWidth().background(if (isActiveAudio && audioIsPlaying) accent.copy(alpha = 0.12f) else panelColor, RoundedCornerShape(14.dp)).clickable { selectedMedia = item; page = "player" }.padding(12.dp),
                                             verticalAlignment = Alignment.CenterVertically) {
                                             Icon(if (fileSection == "video") Icons.Default.Download else Icons.Default.Share, null, tint = accent)
                                             Spacer(Modifier.width(10.dp))
@@ -867,7 +868,7 @@ private fun YTDownloadScreen() {
                                                 Text(item.displayName, color = foreground, maxLines = 2, fontWeight = FontWeight.SemiBold)
                                                 Text(formatSize(item.sizeBytes), color = mutedText, fontSize = 11.sp)
                                             }
-                                            Text(if (selectedMedia?.uri == item.uri) tr("يعمل الآن", "Playing now") else tr("تشغيل", "Play"), color = if (selectedMedia?.uri == item.uri) accent else mutedText, fontSize = 12.sp)
+                                            Text(when { isActiveAudio && audioIsPlaying -> tr("يعمل الآن", "Playing now"); isActiveAudio -> tr("متوقف", "Paused"); else -> tr("تشغيل", "Play") }, color = if (isActiveAudio) accent else mutedText, fontSize = 12.sp)
                                         }
                                     }
                                 }
@@ -881,6 +882,7 @@ private fun YTDownloadScreen() {
                             if (mediaFile != null && mediaFile.mediaKind != "audio") {
                                 AndroidView(factory = { ctx ->
                                     VideoView(ctx).apply {
+                                        keepScreenOn = true
                                         setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
                                         setVideoURI(mediaFile.uri)
                                         setOnPreparedListener { player -> activeVideoPlayer = player; player.start(); videoIsPlaying = true }
@@ -892,16 +894,42 @@ private fun YTDownloadScreen() {
                                     OutlinedButton(onClick = { videoViewRef?.let { it.seekTo(it.currentPosition + 10000) } }) { Text("+10s") }
                                     OutlinedButton(onClick = { videoSpeed = if (videoSpeed >= 2f) 1f else videoSpeed + 0.25f; activeVideoPlayer?.let { player -> runCatching { player.playbackParams = player.playbackParams.setSpeed(videoSpeed) } } }) { Text("${videoSpeed}x") }
                                 }
-                            } else if (mediaFile != null) {
-                                DisposableEffect(mediaFile.uri) {
-                                    val player = MediaPlayer()
-                                    audioPlayer.value = player
-                                    player.setOnPreparedListener { it.start(); audioIsPlaying = true }
-                                    player.setOnCompletionListener { audioIsPlaying = false }
-                                    runCatching { player.setDataSource(context, mediaFile.uri); player.prepareAsync() }
-                                    onDispose { runCatching { player.release() }; audioPlayer.value = null; audioIsPlaying = false }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(tr("الإضاءة", "Brightness"), color = mutedText, fontSize = 12.sp)
+                                    Slider(
+                                        value = playerBrightness,
+                                        onValueChange = { value ->
+                                            playerBrightness = value
+                                            (context as? android.app.Activity)?.let { activity ->
+                                                val params = activity.window.attributes
+                                                params.screenBrightness = value
+                                                activity.window.attributes = params
+                                            }
+                                        },
+                                        valueRange = 0.1f..1f,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = {
+                                        playerBrightness = 0.75f
+                                        (context as? android.app.Activity)?.let { activity ->
+                                            val params = activity.window.attributes
+                                            params.screenBrightness = -1f
+                                            activity.window.attributes = params
+                                        }
+                                    }) { Text(tr("افتراضي", "Auto")) }
                                 }
-                                Text(tr("يتم تشغيل الملف الصوتي داخل التطبيق", "Playing audio inside the app"), color = mutedText)
+                                Button(
+                                    onClick = {
+                                        videoLandscape = !videoLandscape
+                                        (context as? android.app.Activity)?.requestedOrientation =
+                                            if (videoLandscape) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)
+                                ) { Text(if (videoLandscape) tr("الوضع العمودي", "Portrait") else tr("ملء الشاشة أفقياً", "Landscape")) }
+                            } else if (mediaFile != null) {
+                                Text(tr("يستمر تشغيل الأغنية أثناء التنقل بين صفحات التطبيق", "Audio keeps playing while navigating between app pages"), color = mutedText)
                                 Button(onClick = { audioPlayer.value?.let { if (it.isPlaying) { it.pause(); audioIsPlaying = false } else { it.start(); audioIsPlaying = true } } }, colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) {
                                     Text(if (audioIsPlaying) tr("إيقاف مؤقت", "Pause") else tr("استمرار", "Resume"))
                                 }
@@ -999,22 +1027,16 @@ private fun YTDownloadScreen() {
                         },
                         text = {
                             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val tiers = listOf("High", "Moderate", "Low")
                                 listOf(1080, 720, 480, 360, 240, 144).forEach { height ->
-                                    val rowChoices = tiers.mapNotNull { tier -> choices.firstOrNull { it.height == height && it.label.contains(tier, ignoreCase = true) } }
+                                    val rowChoices = choices.filter { it.height == height }
                                     if (rowChoices.isNotEmpty()) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            tiers.forEach { tier ->
-                                                val choice = rowChoices.firstOrNull { it.label.contains(tier, ignoreCase = true) }
-                                                if (choice != null) {
-                                                    Button(onClick = { showFormatsDialog = false; startDownload(choice) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 3.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = panelColor)) {
-                                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                            Text("${height}p $tier", color = foreground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                            Text(formatSize(choice.estimatedBytes), color = mutedText, fontSize = 9.sp)
-                                                        }
+                                            rowChoices.forEach { choice ->
+                                                Button(onClick = { showFormatsDialog = false; startDownload(choice) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 3.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = panelColor)) {
+                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                        Text(choice.label.substringAfter("•", "متاح").trim(), color = foreground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                        Text((if (choice.approximateSize) "~" else "") + formatSize(choice.estimatedBytes), color = mutedText, fontSize = 9.sp)
                                                     }
-                                                } else {
-                                                    Box(Modifier.weight(1f).height(52.dp))
                                                 }
                                             }
                                         }
@@ -1045,33 +1067,68 @@ private fun YTDownloadScreen() {
 
 private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
     val formats = info.formats ?: return emptyList()
-    val audioFormats = formats.filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && formatSizeBytes(it) > 0 }
-    val smallestAudio = audioFormats.minByOrNull { formatSizeBytes(it) }
+    val durationSeconds = info.duration.toLong()
+    val audioFormats = formats.map { format -> format to estimateFormatSize(format, durationSeconds) }
+        .filter { (format, estimate) ->
+            format.vcodec == "none" && format.acodec != null && format.acodec != "none" &&
+                !format.formatId.isNullOrBlank() && estimate.bytes > 0
+        }
+    val smallestAudio = audioFormats.minByOrNull { it.second.bytes }
     val result = mutableListOf<QualityChoice>()
+
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
-        val candidates = formats.filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() && formatSizeBytes(it) > 0 }
+        val candidates = formats
+            .filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() }
             .mapNotNull { format ->
-                val videoSize = formatSizeBytes(format)
+                val videoEstimate = estimateFormatSize(format, durationSeconds)
+                if (videoEstimate.bytes <= 0) return@mapNotNull null
                 val hasAudio = format.acodec != null && format.acodec != "none"
                 when {
-                    hasAudio -> QualityChoice(height, "${height}p", format.formatId!!, videoSize)
-                    smallestAudio != null -> QualityChoice(height, "${height}p", "${format.formatId}+${smallestAudio.formatId}", videoSize + formatSizeBytes(smallestAudio))
+                    hasAudio -> QualityChoice(height, "${height}p", format.formatId!!, videoEstimate.bytes, videoEstimate.approximate)
+                    smallestAudio != null -> QualityChoice(
+                        height,
+                        "${height}p",
+                        "${format.formatId}+${smallestAudio.first.formatId}",
+                        videoEstimate.bytes + smallestAudio.second.bytes,
+                        videoEstimate.approximate || smallestAudio.second.approximate
+                    )
                     else -> null
                 }
-            }.distinctBy { it.formatSelector }.sortedBy { it.estimatedBytes }
+            }
+            .distinctBy { it.formatSelector }
+            .sortedBy { it.estimatedBytes }
+
         val selected = when {
             candidates.size <= 3 -> candidates.sortedByDescending { it.estimatedBytes }
             else -> listOf(candidates.last(), candidates[candidates.size / 2], candidates.first()).distinctBy { it.formatSelector }
         }
+
         selected.forEachIndexed { index, choice ->
-            val tier = when { selected.size == 1 -> "Available"; selected.size == 2 && index == 0 -> "High"; selected.size == 2 -> "Low"; index == 0 -> "High"; index == 1 -> "Moderate"; else -> "Low" }
+            val tier = when {
+                selected.size == 1 -> "Available"
+                selected.size == 2 && index == 0 -> "High"
+                selected.size == 2 -> "Low"
+                index == 0 -> "High"
+                index == 1 -> "Moderate"
+                else -> "Low"
+            }
             result += choice.copy(label = "${height}p • $tier")
         }
     }
     return result
 }
-private fun formatSizeBytes(format: VideoFormat): Long =
-    format.fileSize.takeIf { it > 0 } ?: format.fileSizeApproximate.takeIf { it > 0 } ?: 0L
+
+private fun estimateFormatSize(format: VideoFormat, durationSeconds: Long): FormatSizeEstimate {
+    val exactSize = format.fileSize.takeIf { it > 0 } ?: format.fileSizeApproximate.takeIf { it > 0 }
+    if (exactSize != null) return FormatSizeEstimate(exactSize, false)
+
+    val bitrateKbps = format.tbr.takeIf { it > 0 } ?: format.abr.takeIf { it > 0 }
+    if (bitrateKbps != null && durationSeconds > 0) {
+        val estimated = (bitrateKbps.toDouble() * 1000.0 / 8.0 * durationSeconds).toLong()
+        if (estimated > 0) return FormatSizeEstimate(estimated, true)
+    }
+    return FormatSizeEstimate(0L, true)
+}
 
 private fun formatSize(bytes: Long): String {
     if (bytes <= 0) return "الحجم غير معروف"
