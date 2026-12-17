@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -894,9 +896,9 @@ private fun YTDownloadScreen() {
                                             Text(tr("يعمل الآن", "NOW PLAYING"), color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                             Text(currentTrack?.displayName ?: tr("ملف صوتي", "Audio track"), color = foreground, maxLines = 1, fontWeight = FontWeight.SemiBold)
                                         }
-                                        IconButton(onClick = { sendAudioCommand(AudioPlaybackService.ACTION_PREVIOUS) }) { Icon(Icons.Default.Refresh, contentDescription = tr("السابق", "Previous"), tint = accent) }
+                                        IconButton(onClick = { sendAudioCommand(AudioPlaybackService.ACTION_PREVIOUS) }) { Icon(Icons.Default.SkipPrevious, contentDescription = tr("السابق", "Previous"), tint = accent) }
                                         IconButton(onClick = { sendAudioCommand(if (audioIsPlaying) AudioPlaybackService.ACTION_PAUSE else AudioPlaybackService.ACTION_PLAY) }) { Text(if (audioIsPlaying) "Ⅱ" else "▶", color = accent, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
-                                        IconButton(onClick = { sendAudioCommand(AudioPlaybackService.ACTION_NEXT) }) { Icon(Icons.Default.Download, contentDescription = tr("التالي", "Next"), tint = accent) }
+                                        IconButton(onClick = { sendAudioCommand(AudioPlaybackService.ACTION_NEXT) }) { Icon(Icons.Default.SkipNext, contentDescription = tr("التالي", "Next"), tint = accent) }
                                     }
                                 }
                             }
