@@ -654,6 +654,14 @@ private fun YTDownloadScreen() {
         status = "تم إلغاء الفحص."
         video = null
         choices = emptyList()
+        val pendingPrefetch = prefetchJobs.toMap()
+        pendingPrefetch.forEach { (resultUrl, job) ->
+            job.cancel()
+            scope.launch(Dispatchers.IO) {
+                runCatching { YoutubeDL.getInstance().destroyProcessById("yt-prefetch-${resultUrl.hashCode()}") }
+            }
+        }
+        prefetchJobs.clear()
         scope.launch(Dispatchers.IO) {
             runCatching { YoutubeDL.getInstance().destroyProcessById(VIDEO_INFO_PROCESS_ID) }
             runCatching { YoutubeDL.getInstance().destroyProcessById(VIDEO_SEARCH_PROCESS_ID) }
@@ -788,7 +796,6 @@ private fun YTDownloadScreen() {
                                     Card(
                                         modifier = Modifier.fillMaxWidth().clickable {
                                             url = result.url
-                                            prefetchJobs[result.url]?.cancel()
                                             val cached = prefetchedVideoInfo[result.url]
                                             if (cached != null) {
                                                 video = cached.first
@@ -797,7 +804,21 @@ private fun YTDownloadScreen() {
                                                 showFormatsDialog = cached.second.isNotEmpty()
                                                 status = "تم تجهيز الفيديو مسبقاً. اختر الجودة."
                                             } else {
-                                                inspectVideo(result.url, true)
+                                                busy = true
+                                                status = "جارٍ إكمال تجهيز بيانات هذه النتيجة..."
+                                                scope.launch {
+                                                    prefetchJobs[result.url]?.join()
+                                                    val prepared = prefetchedVideoInfo[result.url]
+                                                    if (prepared != null) {
+                                                        video = prepared.first
+                                                        choices = prepared.second
+                                                        showFormatsDialog = prepared.second.isNotEmpty()
+                                                        status = "تم تجهيز الفيديو مسبقاً. اختر الجودة."
+                                                        busy = false
+                                                    } else {
+                                                        inspectVideo(result.url, true)
+                                                    }
+                                                }
                                             }
                                         },
                                         colors = CardDefaults.cardColors(containerColor = panelColor),
