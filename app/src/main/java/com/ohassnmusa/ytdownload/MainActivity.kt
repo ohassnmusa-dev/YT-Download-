@@ -1365,9 +1365,21 @@ private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
             .distinctBy { it.formatSelector }
             .sortedWith(compareBy<QualityChoice> { if (it.estimatedBytes > 0L) 0 else 1 }.thenBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE })
 
-        val selected = candidates.minByOrNull { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE }?.let { listOf(it) }.orEmpty()
-        selected.forEach { choice ->
-            result += choice.copy(label = "${height}p")
+        val selected = when {
+            candidates.size <= 3 -> candidates.sortedByDescending { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MIN_VALUE }
+            else -> listOf(candidates.last(), candidates[candidates.size / 2], candidates.first()).distinctBy { it.formatSelector }
+        }
+
+        selected.forEachIndexed { index, choice ->
+            val tier = when {
+                selected.size == 1 -> "Available"
+                selected.size == 2 && index == 0 -> "High"
+                selected.size == 2 -> "Low"
+                index == 0 -> "High"
+                index == 1 -> "Moderate"
+                else -> "Low"
+            }
+            result += choice.copy(label = "${height}p • $tier")
         }
     }
     return result
