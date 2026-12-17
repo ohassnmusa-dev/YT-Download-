@@ -139,6 +139,7 @@ private fun YTDownloadScreen() {
     var selectedMedia by remember { mutableStateOf<DownloadedFile?>(null) }
     var audioIsPlaying by remember { mutableStateOf(false) }
     var videoIsPlaying by remember { mutableStateOf(true) }
+    var videoResumePosition by remember { mutableIntStateOf(0) }
     var videoSpeed by remember { mutableFloatStateOf(1f) }
     var activeVideoPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
@@ -926,7 +927,11 @@ private fun YTDownloadScreen() {
                                                 keepScreenOn = true
                                                 setMediaController(MediaController(ctx).also { it.setAnchorView(this) })
                                                 setVideoURI(mediaFile.uri)
-                                                setOnPreparedListener { player -> activeVideoPlayer = player; player.start(); videoIsPlaying = true }
+                                                setOnPreparedListener { player ->
+                                                    activeVideoPlayer = player
+                                                    if (videoResumePosition > 0) player.seekTo(videoResumePosition)
+                                                    if (videoIsPlaying) player.start() else player.pause()
+                                                }
                                             }.also { videoViewRef = it }
                                         }, modifier = Modifier.fillMaxSize())
                                     }
@@ -940,6 +945,7 @@ private fun YTDownloadScreen() {
                                             TextButton(onClick = { videoViewRef?.let { if (it.isPlaying) { it.pause(); videoIsPlaying = false } else { it.start(); videoIsPlaying = true } } }) { Text(if (videoIsPlaying) tr("إيقاف", "Pause") else tr("تشغيل", "Play")) }
                                             TextButton(onClick = { videoViewRef?.let { it.seekTo(it.currentPosition + 10000) } }) { Text("+10s") }
                                             TextButton(onClick = {
+                                                videoResumePosition = videoViewRef?.currentPosition ?: videoResumePosition
                                                 videoLandscape = false
                                                 (context as? android.app.Activity)?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                                             }) { Text(tr("عمودي", "Portrait")) }
@@ -996,6 +1002,7 @@ private fun YTDownloadScreen() {
                                         }) { Text(tr("افتراضي", "Auto")) }
                                     }
                                     Button(onClick = {
+                                        videoResumePosition = videoViewRef?.currentPosition ?: videoResumePosition
                                         videoLandscape = true
                                         (context as? android.app.Activity)?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                     }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) {
