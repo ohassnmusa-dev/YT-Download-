@@ -1,3 +1,11 @@
+## Version 1.6.0
+- Display each resolution label (1080p, 720p, 480p, 360p, 240p, 144p) in the format chooser.
+- Rebuild the video player when entering landscape and show a dedicated full-screen landscape layout.
+- Fix selecting a YouTube search result so the selected video's exact URL is inspected rather than a stale search-field value.
+- Prefetch metadata and available formats for the first two search results while the results list is displayed; use cached data immediately when ready.
+- Skip yt-dlp format availability probes during metadata extraction to reduce information-fetch latency.
+- Keep the existing download and FFmpeg merge implementation unchanged.
+
 # YT Download
 
 Android video downloader powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp) and FFmpeg.
@@ -28,3 +36,5 @@ GitHub Actions builds an APK for `arm64-v8a`. A signed Release APK is produced b
 - Kotlin + Jetpack Compose
 - youtubedl-android 0.18.1
 - yt-dlp + QuickJS runtime + FFmpeg
+
+<!-- [signed-release] -->
