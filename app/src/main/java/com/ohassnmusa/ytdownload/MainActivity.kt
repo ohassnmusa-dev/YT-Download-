@@ -940,6 +940,7 @@ private fun YTDownloadScreen() {
                                                 val command = Intent(context, AudioPlaybackService::class.java)
                                                     .setAction(AudioPlaybackService.ACTION_SET_QUEUE)
                                                     .putStringArrayListExtra(AudioPlaybackService.EXTRA_URIS, ArrayList(playlist.map { it.uri.toString() }))
+                                                    .putStringArrayListExtra(AudioPlaybackService.EXTRA_TITLES, ArrayList(playlist.map { it.displayName }))
                                                     .putExtra(AudioPlaybackService.EXTRA_INDEX, selectedIndex)
                                                 ContextCompat.startForegroundService(context, command)
                                                 selectedMedia = item
@@ -947,6 +948,13 @@ private fun YTDownloadScreen() {
                                                 audioIsPlaying = true
                                             } else {
                                                 selectedMedia = item
+                                                videoResumePosition = prefs.getInt("resume_${item.uri}", 0)
+                                                videoPosition = videoResumePosition
+                                                videoDuration = 0
+                                                videoIsPlaying = true
+                                                showPlayerControls = true
+                                                showBrightnessPanel = false
+                                                playerLocked = false
                                                 page = "player"
                                             }
                                         }.padding(12.dp),
