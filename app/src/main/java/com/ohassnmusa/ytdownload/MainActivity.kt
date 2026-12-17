@@ -21,6 +21,16 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.viewinterop.AndroidView
 import android.widget.VideoView
 import android.widget.MediaController
@@ -97,8 +107,7 @@ private const val VIDEO_SEARCH_PROCESS_ID = "yt-video-search-active"
 private data class QualityChoice(
     val height: Int,
     val label: String,
-    val formatSelector: String,
-    val estimatedBytes: Long,
+    val formatSelector: String,    val estimatedBytes: Long,
     val approximateSize: Boolean = false
 )
 
@@ -197,8 +206,7 @@ private fun YTDownloadScreen() {
                 cookieStatus = tr("تم حفظ Cookies مشفّرة.", "Cookies encrypted and saved.")
             } catch (e: Exception) { cookieStatus = friendlyError(e) }
         }
-    }
-    val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
+    }    val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
     val pageBackground = if (selectedTheme == "light") Color(0xFFF3F7F4) else when (selectedTheme) { "ocean" -> Color(0xFF071321); "purple" -> Color(0xFF130D1D); else -> Background }
     val panelColor = if (selectedTheme == "light") Color.White else when (selectedTheme) { "ocean" -> Color(0xFF10263D); "purple" -> Color(0xFF251936); else -> SurfaceDark }
     val foreground = if (selectedTheme == "light") Color(0xFF17231C) else Color.White
@@ -297,8 +305,7 @@ private fun YTDownloadScreen() {
         }
     }
 
-    fun refreshFiles() {
-        val found = mutableListOf<DownloadedFile>()
+    fun refreshFiles() {        val found = mutableListOf<DownloadedFile>()
         downloadFolder().listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file -> val ext = file.extension.lowercase(Locale.ROOT); val kind = if (ext in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")) "audio" else if (ext in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp")) "video" else "file"; found.add(DownloadedFile(file, mediaKind = kind)) }
         val videoPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val audioPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -397,8 +404,7 @@ private fun YTDownloadScreen() {
                 YoutubeDL.getInstance().versionName(context.applicationContext) ?: "متاح"
             }
             status = "محرك التنزيل جاهز. ألصق رابطاً أو ابحث عن فيديو على YouTube."
-            refreshFiles()
-        } catch (e: Exception) {
+            refreshFiles()        } catch (e: Exception) {
             status = "تعذر تهيئة محرك التنزيل: ${friendlyError(e)}"
             engineVersion = "غير جاهز"
         }
@@ -497,8 +503,7 @@ private fun YTDownloadScreen() {
                     }
                     if (requestId != inspectRequestId) return@launch
                     searchResults = foundResults
-                    status = if (foundResults.isEmpty()) "لم نعثر على نتائج. جرّب كلمات بحث أخرى." else "تم العثور على ${foundResults.size} نتائج. جارٍ تجهيز بيانات أول نتيجتين..."
-                    // Prepare metadata for every visible result concurrently, with a small cap.
+                    status = if (foundResults.isEmpty()) "لم نعثر على نتائج. جرّب كلمات بحث أخرى." else "تم العثور على ${foundResults.size} نتائج. جارٍ تجهيز بيانات أول نتيجتين..."                    // Prepare metadata for every visible result concurrently, with a small cap.
                     foundResults.forEach { result ->
                         if (prefetchedVideoInfo.containsKey(result.url) || prefetchJobs[result.url]?.isActive == true) return@forEach
                         val job = scope.launch {
@@ -597,8 +602,7 @@ private fun YTDownloadScreen() {
                     if (stagedFile != null) {
                         val published = runCatching { withContext(Dispatchers.IO) { publishVideoToGallery(stagedFile) } }.getOrNull()
                         task.detail = if (published != null) "اكتمل التنزيل • محفوظ في Movies/YT Download" else "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
-                    } else {
-                        task.detail = "اكتمل التنزيل"
+                    } else {                        task.detail = "اكتمل التنزيل"
                     }
                     task.progress = 100f
                     task.state = "completed"
@@ -697,8 +701,7 @@ private fun YTDownloadScreen() {
     // Audio is owned by AudioPlaybackService, not by this Compose screen.
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: android.content.Context?, intent: Intent?) {
-                if (intent?.action == AudioPlaybackService.ACTION_STATE) {
+            override fun onReceive(context: android.content.Context?, intent: Intent?) {                if (intent?.action == AudioPlaybackService.ACTION_STATE) {
                     audioIsPlaying = intent.getBooleanExtra(AudioPlaybackService.EXTRA_IS_PLAYING, false)
                     activeAudioUri = intent.getStringExtra(AudioPlaybackService.EXTRA_CURRENT_URI)
                         ?.takeIf { it.isNotBlank() }?.let(Uri::parse)
@@ -797,8 +800,7 @@ private fun YTDownloadScreen() {
                                         modifier = Modifier.fillMaxWidth().clickable {
                                             url = result.url
                                             val cached = prefetchedVideoInfo[result.url]
-                                            if (cached != null) {
-                                                video = cached.first
+                                            if (cached != null) {                                                video = cached.first
                                                 choices = cached.second
                                                 openFormatsAfterInspect = false
                                                 showFormatsDialog = cached.second.isNotEmpty()
@@ -870,8 +872,13 @@ private fun YTDownloadScreen() {
                             }
                         }
                         if (busy) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Emerald)
-                            Text("${progress.toInt()}%  ${progressLine}", color = Muted, fontSize = 11.sp)
+                            AnimatedStripedProgressBar(
+                                modifier = Modifier.fillMaxWidth().height(12.dp),
+                                color = accent
+                            )
+                            if (progressLine.isNotBlank()) {
+                                Text(progressLine, color = mutedText, fontSize = 11.sp, maxLines = 2)
+                            }
                             OutlinedButton(onClick = { cancelDownload() }, modifier = Modifier.fillMaxWidth()) {
                                 Text("إلغاء التنزيل", color = Color(0xFFFF7777))
                             }
@@ -897,8 +904,7 @@ private fun YTDownloadScreen() {
                                                     Text(task.title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2)
                                                     Text(task.qualityLabel + " • " + formatSize(task.estimatedBytes), color = mutedText, fontSize = 11.sp)
                                                     Text(when(task.state) { "queued" -> tr("في الانتظار", "Queued"); "running" -> tr("قيد التحميل", "Downloading"); "pausing" -> tr("جارٍ الإيقاف", "Pausing"); "paused" -> tr("متوقف مؤقتاً", "Paused"); "completed" -> tr("مكتمل", "Completed"); "cancelled" -> tr("ملغي", "Cancelled"); else -> tr("فشل", "Failed") }, color = when(task.state) { "completed" -> accent; "failed" -> Color(0xFFFF7777); else -> mutedText }, fontSize = 11.sp)
-                                                }
-                                            }
+                                                }                                            }
                                             LinearProgressIndicator(progress = { task.progress / 100f }, modifier = Modifier.fillMaxWidth(), color = accent)
                                             Text("${task.progress.toInt()}% • ${task.detail}", color = mutedText, fontSize = 10.sp, maxLines = 2)
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -997,8 +1003,7 @@ private fun YTDownloadScreen() {
                                             Text(when { isActiveAudio && audioIsPlaying -> tr("يعمل الآن", "Playing now"); isActiveAudio -> tr("متوقف", "Paused"); else -> tr("تشغيل", "Play") }, color = if (isActiveAudio) accent else mutedText, fontSize = 12.sp)
                                         }
                                     }
-                                }
-                            }
+                                }                            }
                         }
                     }
                     "player" -> {
@@ -1097,8 +1102,7 @@ private fun YTDownloadScreen() {
                                             IconButton(onClick = { page = "files" }) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
                                             Text(mediaFile.displayName, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                                             IconButton(onClick = { playerLocked = true; showPlayerControls = false; showBrightnessPanel = false }) {
-                                                Icon(Icons.Default.Lock, "Lock controls", tint = Color.White)
-                                            }
+                                                Icon(Icons.Default.Lock, "Lock controls", tint = Color.White)                                            }
                                             IconButton(onClick = { showBrightnessPanel = !showBrightnessPanel }) {
                                                 Icon(Icons.Default.Brightness6, "Brightness", tint = Color.White)
                                             }
@@ -1197,8 +1201,7 @@ private fun YTDownloadScreen() {
                     }
                     else -> Column(
                         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
+                        verticalArrangement = Arrangement.spacedBy(14.dp)                    ) {
                         Text(tr("الإعدادات", "Settings"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1297,8 +1300,7 @@ private fun YTDownloadScreen() {
                                                         Text(choice.label.substringAfter("•", "متاح").trim(), color = foreground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                                         Text((if (choice.approximateSize) "~" else "") + formatSize(choice.estimatedBytes), color = mutedText, fontSize = 9.sp)
                                                     }
-                                                }
-                                            }
+                                                }                                            }
                                             }
                                         }
                                     }
@@ -1397,8 +1399,7 @@ private fun estimateFormatSize(format: VideoFormat, durationSeconds: Long): Form
     return FormatSizeEstimate(0L, true)
 }
 
-private fun formatSize(bytes: Long): String {
-    if (bytes <= 0) return "الحجم غير معروف"
+private fun formatSize(bytes: Long): String {    if (bytes <= 0) return "الحجم غير معروف"
     val mb = bytes / 1024.0 / 1024.0
     return if (mb >= 1024) String.format(Locale.US, "%.2f GB", mb / 1024) else String.format(Locale.US, "%.1f MB", mb)
 }
@@ -1410,3 +1411,45 @@ private fun formatDuration(seconds: Int): String {
 
 private fun friendlyError(error: Throwable): String =
     (error.message ?: error.javaClass.simpleName).lineSequence().firstOrNull()?.take(220) ?: "خطأ غير معروف"
+
+@Composable
+private fun AnimatedStripedProgressBar(
+    modifier: Modifier = Modifier,
+    color: Color
+) {
+    val transition = rememberInfiniteTransition(label = "striped-progress")
+    val offset by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 24f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700, easing = LinearEasing)
+        ),
+        label = "stripe-offset"
+    )
+
+    Canvas(modifier = modifier) {
+        val radius = CornerRadius(size.height / 2f)
+        drawRoundRect(
+            color = color.copy(alpha = 0.16f),
+            cornerRadius = radius
+        )
+
+        val clip = Path().apply {
+            addRoundRect(RoundRect(0f, 0f, size.width, size.height, radius))
+        }
+        clipPath(clip) {
+            var x = -size.height * 2f + offset
+            while (x < size.width + size.height) {
+                val stripe = Path().apply {
+                    moveTo(x, size.height)
+                    lineTo(x + size.height, size.height)
+                    lineTo(x + size.height * 2f, 0f)
+                    lineTo(x + size.height, 0f)
+                    close()
+                }
+                drawPath(stripe, color = color)
+                x += size.height * 1.5f
+            }
+        }
+    }
+}
