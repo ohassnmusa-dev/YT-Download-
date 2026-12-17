@@ -1068,38 +1068,44 @@ private fun YTDownloadScreen() {
 private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
     val formats = info.formats ?: return emptyList()
     val durationSeconds = info.duration.toLong()
-    val audioFormats = formats.map { format -> format to estimateFormatSize(format, durationSeconds) }
-        .filter { (format, estimate) ->
-            format.vcodec == "none" && format.acodec != null && format.acodec != "none" &&
-                !format.formatId.isNullOrBlank() && estimate.bytes > 0
-        }
-    val smallestAudio = audioFormats.minByOrNull { it.second.bytes }
-    val result = mutableListOf<QualityChoice>()
 
+    // Prefer audio formats with a measurable size. When YouTube omits size metadata,
+    // use yt-dlp's bestaudio selector rather than hiding otherwise valid video resolutions.
+    val audioFormats = formats
+        .filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && !it.formatId.isNullOrBlank() }
+        .map { it to estimateFormatSize(it, durationSeconds) }
+    val smallestAudio = audioFormats
+        .filter { it.second.bytes > 0 }
+        .minByOrNull { it.second.bytes }
+
+    val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
         val candidates = formats
             .filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() }
             .mapNotNull { format ->
                 val videoEstimate = estimateFormatSize(format, durationSeconds)
-                if (videoEstimate.bytes <= 0) return@mapNotNull null
                 val hasAudio = format.acodec != null && format.acodec != "none"
-                when {
-                    hasAudio -> QualityChoice(height, "${height}p", format.formatId!!, videoEstimate.bytes, videoEstimate.approximate)
-                    smallestAudio != null -> QualityChoice(
-                        height,
-                        "${height}p",
+                val selectorAndSize = when {
+                    hasAudio -> Triple(format.formatId!!, videoEstimate.bytes, videoEstimate.approximate || videoEstimate.bytes == 0L)
+                    smallestAudio != null -> Triple(
                         "${format.formatId}+${smallestAudio.first.formatId}",
                         videoEstimate.bytes + smallestAudio.second.bytes,
-                        videoEstimate.approximate || smallestAudio.second.approximate
+                        videoEstimate.approximate || smallestAudio.second.approximate || videoEstimate.bytes == 0L
                     )
-                    else -> null
+                    audioFormats.isNotEmpty() -> Triple(
+                        "${format.formatId}+bestaudio",
+                        0L,
+                        true
+                    )
+                    else -> return@mapNotNull null
                 }
+                QualityChoice(height, "${height}p", selectorAndSize.first, selectorAndSize.second, selectorAndSize.third)
             }
             .distinctBy { it.formatSelector }
-            .sortedBy { it.estimatedBytes }
+            .sortedWith(compareBy<QualityChoice> { if (it.estimatedBytes > 0L) 0 else 1 }.thenBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE })
 
         val selected = when {
-            candidates.size <= 3 -> candidates.sortedByDescending { it.estimatedBytes }
+            candidates.size <= 3 -> candidates.sortedByDescending { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MIN_VALUE }
             else -> listOf(candidates.last(), candidates[candidates.size / 2], candidates.first()).distinctBy { it.formatSelector }
         }
 
