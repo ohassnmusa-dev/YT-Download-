@@ -27,6 +27,7 @@ class AudioPlaybackService : Service() {
         const val ACTION_STATE = "com.ohassnmusa.ytdownload.audio.STATE"
         const val EXTRA_URIS = "audio_uris"
         const val EXTRA_INDEX = "audio_index"
+        const val EXTRA_TITLES = "audio_titles"
         const val EXTRA_IS_PLAYING = "audio_is_playing"
         const val EXTRA_CURRENT_URI = "audio_current_uri"
         private const val CHANNEL_ID = "yt_audio_playback"
@@ -34,6 +35,7 @@ class AudioPlaybackService : Service() {
     }
 
     private val queue = mutableListOf<Uri>()
+    private val titles = mutableListOf<String>()
     private var currentIndex = -1
     private var player: MediaPlayer? = null
     private var session: MediaSessionCompat? = null
@@ -61,6 +63,8 @@ class AudioPlaybackService : Service() {
                 val values = intent.getStringArrayListExtra(EXTRA_URIS).orEmpty()
                 queue.clear()
                 queue.addAll(values.map { Uri.parse(it) })
+                titles.clear()
+                titles.addAll(intent.getStringArrayListExtra(EXTRA_TITLES).orEmpty())
                 val requested = intent.getIntExtra(EXTRA_INDEX, 0)
                 if (queue.isNotEmpty()) {
                     startForeground(NOTIFICATION_ID, buildNotification())
@@ -101,7 +105,7 @@ class AudioPlaybackService : Service() {
                 isPreparing = false
                 it.start()
                 isPlaying = true
-                currentTitle = queue[currentIndex].lastPathSegment ?: "Audio"
+                currentTitle = titles.getOrNull(currentIndex)?.takeIf { it.isNotBlank() } ?: queue[currentIndex].lastPathSegment ?: "Audio"
                 updateSessionAndNotification()
                 broadcastState()
             }
@@ -111,6 +115,8 @@ class AudioPlaybackService : Service() {
                     isPlaying = false
                     updateSessionAndNotification()
                     broadcastState()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
                 }
             }
             next.setOnErrorListener { _, _, _ ->
