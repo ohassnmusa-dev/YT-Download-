@@ -389,7 +389,7 @@ private fun YTDownloadScreen() {
             refreshFiles()
         } catch (e: Exception) {
             engineReady = false
-            status = "تعذر تهيئة NewPipe: \${friendlyError(e)}"
+            status = "تعذر تهيئة NewPipe: ${friendlyError(e)}"
             engineVersion = "غير جاهز"
         }
     }
@@ -530,11 +530,11 @@ private fun YTDownloadScreen() {
                         NewPipeNativeDownloader.download(
                             videoUrl = task.sourceUrl,
                             formatSelector = task.formatSelector,
-                            outputBase = File(folder, "\${safeTitle}-\${safeQuality}"),
+                            outputBase = File(folder, "${safeTitle}-${safeQuality}"),
                             shouldStop = { task.pauseRequested.get() || task.state == "cancelled" },
                             onProgress = { pct, eta, line ->
                                 task.progress = pct.coerceIn(0f, 100f)
-                                task.detail = if (eta > 0) "\${line} • \${eta}s" else line.take(130)
+                                task.detail = if (eta > 0) "${line} • ${eta}s" else line.take(130)
                             }
                         )
                     }
