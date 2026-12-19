@@ -705,6 +705,7 @@ private fun YTDownloadScreen() {
                                 NewPipeNativeDownloader.downloadProgressiveMuxed(
                                     videoUrl = task.sourceUrl,
                                     targetHeight = task.height,
+                                    requestedFormatSelector = task.formatSelector,
                                     outputBase = File(folder, "$safeTitle-${task.qualityLabel}-newpipe"),
                                     shouldStop = { task.pauseRequested.get() || task.state == "cancelled" },
                                     onProgress = progressCallback

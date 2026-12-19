@@ -14,6 +14,7 @@ internal object NewPipeNativeDownloader {
     fun downloadProgressiveMuxed(
         videoUrl: String,
         targetHeight: Int,
+        requestedFormatSelector: String,
         outputBase: File,
         shouldStop: () -> Boolean,
         onProgress: (Float, Long, String) -> Unit
@@ -24,7 +25,9 @@ internal object NewPipeNativeDownloader {
             .asSequence()
             .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && !it.isVideoOnly }
             .filter { parseHeight(it.resolution) == targetHeight }
-            .maxByOrNull { it.itag }
+            // Only use NewPipe when it resolves the exact muxed format chosen by the UI.
+            .filter { requestedFormatSelector.matches(Regex("\\d+")) && it.itag.toString() == requestedFormatSelector }
+            .firstOrNull()
             ?: return null
 
         val suffix = stream.format?.suffix?.takeIf { it.matches(Regex("[A-Za-z0-9]{2,5}")) } ?: "mp4"
