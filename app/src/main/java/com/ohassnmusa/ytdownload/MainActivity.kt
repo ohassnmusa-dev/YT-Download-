@@ -1266,7 +1266,7 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
         val candidates = formats
-            .filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() && it.suffix.lowercase() in setOf("mp4", "m4v") }
+            .filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() && (it.suffix.lowercase() in setOf("mp4", "m4v") || (it.acodec != null && it.acodec != "none")) }
             .mapNotNull { format ->
                 val videoEstimate = estimateFormatSize(format, durationSeconds)
                 val hasAudio = format.acodec != null && format.acodec != "none"
