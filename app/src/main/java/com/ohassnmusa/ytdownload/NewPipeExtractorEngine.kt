@@ -9,9 +9,6 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
-import okhttp3.CompressionInterceptor
-import okhttp3.Gzip
-import okhttp3.brotli.Brotli
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.ConcurrentHashMap
 
@@ -72,7 +69,6 @@ private class NewPipeHttpDownloader : Downloader() {
         .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
-        .addInterceptor(CompressionInterceptor(Brotli.INSTANCE, Gzip.INSTANCE))
         .build()
 
     override fun execute(request: Request): Response {
