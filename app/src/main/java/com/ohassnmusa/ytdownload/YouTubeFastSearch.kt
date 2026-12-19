@@ -4,11 +4,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
 
 /**
  * Lightweight YouTube search through the public InnerTube WEB client.
- * It returns display metadata only; yt-dlp remains responsible for format
+ * Returns display metadata only; yt-dlp remains responsible for format
  * inspection and all downloads.
  */
 internal object YouTubeFastSearch {
@@ -22,13 +21,14 @@ internal object YouTubeFastSearch {
         val url: String get() = "https://www.youtube.com/watch?v=$videoId"
     }
 
-    private const val ENDPOINT =
-        "https://www.youtube.com/youtubei/v1/search?prettyPrint=false"
+    private const val ENDPOINT = "https://www.youtube.com/youtubei/v1/search"
     private const val CLIENT_VERSION = "2.20241212.01.00"
+    @Volatile private var cachedApiKey: String? = null
 
     fun search(query: String, limit: Int = 20): List<Result> {
         require(query.isNotBlank()) { "Search query is empty" }
-        val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+        val apiKey = resolveApiKey()
+        val connection = (URL("$ENDPOINT?key=$apiKey&prettyPrint=false").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 8_000
             readTimeout = 10_000
@@ -67,6 +67,27 @@ internal object YouTubeFastSearch {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun resolveApiKey(): String {
+        cachedApiKey?.let { return it }
+        val homepage = (URL("https://www.youtube.com/").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 7_000
+            readTimeout = 8_000
+            useCaches = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+        }
+        val html = try {
+            homepage.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            homepage.disconnect()
+        }
+        val key = Regex("\"INNERTUBE_API_KEY\"\\s*:\\s*\"([^\"]+)\"")
+            .find(html)?.groupValues?.getOrNull(1)
+            ?.takeIf { it.isNotBlank() }
+            ?: error("Could not obtain YouTube search API configuration")
+        cachedApiKey = key
+        return key
     }
 
     private fun collectVideoRenderers(
@@ -108,12 +129,10 @@ internal object YouTubeFastSearch {
         val title = textValue(renderer.optJSONObject("title")).ifBlank { "YouTube video" }
         val uploader = textValue(renderer.optJSONObject("ownerText"))
             .ifBlank { textValue(renderer.optJSONObject("shortBylineText")) }
-        val thumbnailItems = renderer.optJSONObject("thumbnail")
-            ?.optJSONArray("thumbnails")
+        val thumbnailItems = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
         val thumbnail = thumbnailItems?.let { items ->
             (0 until items.length()).mapNotNull { index ->
-                items.optJSONObject(index)?.optString("url")
-                    ?.takeIf { it.startsWith("http") }
+                items.optJSONObject(index)?.optString("url")?.takeIf { it.startsWith("http") }
             }.lastOrNull()
         }
         val durationText = textValue(renderer.optJSONObject("lengthText"))
