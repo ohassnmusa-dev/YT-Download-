@@ -122,10 +122,12 @@ private data class DownloadedFile(val file: File, val uri: Uri = Uri.fromFile(fi
 
 private class DownloadTask(
     val id: String, val title: String, val thumbnail: String?, val sourceUrl: String,
-    val formatSelector: String, val qualityLabel: String, val estimatedBytes: Long, val height: Int
+    val formatSelector: String, val qualityLabel: String, val estimatedBytes: Long, val height: Int,
+    val approximateSize: Boolean = false
 ) {
     var state by mutableStateOf("queued")
     var progress by mutableFloatStateOf(0f)
+    var elapsedSeconds by mutableLongStateOf(0L)
     var detail by mutableStateOf("في قائمة الانتظار")
     var outputUri by mutableStateOf<String?>(null)
     val pauseRequested = AtomicBoolean(false)
@@ -245,7 +247,9 @@ private fun YTDownloadScreen() {
                 put("formatSelector", task.formatSelector)
                 put("qualityLabel", task.qualityLabel)
                 put("estimatedBytes", task.estimatedBytes)
+                put("approximateSize", task.approximateSize)
                 put("height", task.height)
+                put("elapsedSeconds", task.elapsedSeconds)
                 put("detail", task.detail)
                 put("state", task.state)
                 put("progress", task.progress.toDouble())
@@ -268,7 +272,9 @@ private fun YTDownloadScreen() {
                 val task = DownloadTask(id, item.getString("title"),
                     item.optString("thumbnail").takeIf { it.isNotBlank() }, item.getString("sourceUrl"),
                     item.getString("formatSelector"), item.getString("qualityLabel"),
-                    item.optLong("estimatedBytes"), item.optInt("height"))
+                    item.optLong("estimatedBytes"), item.optInt("height"),
+                    item.optBoolean("approximateSize", true))
+                task.elapsedSeconds = item.optLong("elapsedSeconds", 0L).coerceAtLeast(0L)
                 val savedState = item.optString("state", if (legacyHistory) "completed" else "paused")
                 task.state = when (savedState) {
                     "completed" -> "completed"
@@ -459,15 +465,22 @@ private fun YTDownloadScreen() {
     LaunchedEffect(Unit) {
         restoreCompletedHistory()
         try {
-            withContext(Dispatchers.IO) { NewPipeExtractorEngine.initialize() }
+            withContext(Dispatchers.IO) { NewPipeExtractorEngine.initialize(context.applicationContext) }
             engineReady = true
-            engineVersion = "NewPipe Extractor 0.27.1"
+            engineVersion = "NewPipe Extractor 0.26.3 + BotGuard"
             status = "محرك NewPipe جاهز للاستخراج والتنزيل."
             refreshFiles()
         } catch (e: Exception) {
             engineReady = false
             status = "تعذر تهيئة NewPipe: ${friendlyError(e)}"
             engineVersion = "غير جاهز"
+        }
+    }
+
+    LaunchedEffect(downloadTasks.size) {
+        while (true) {
+            delay(1000L)
+            downloadTasks.filter { it.state == "running" }.forEach { it.elapsedSeconds += 1L }
         }
     }
 
@@ -620,7 +633,7 @@ private fun YTDownloadScreen() {
                             shouldStop = { task.pauseRequested.get() || task.cancelRequested.get() },
                             onProgress = { pct, eta, line ->
                                 task.progress = pct.coerceIn(0f, 100f)
-                                task.detail = if (eta > 0) "${line} • ${eta}s" else line.take(130)
+                                                task.detail = if (eta > 0) "${line} • المتبقي ${formatElapsed(eta)}" else line.take(130)
                             }
                         )
                     }
@@ -666,7 +679,7 @@ private fun YTDownloadScreen() {
 
     fun startDownload(choice: QualityChoice) {
         val info = video ?: return
-        val task = DownloadTask("yt-${UUID.randomUUID()}", info.title ?: "YouTube video", info.thumbnail, info.webpageUrl ?: url.trim(), choice.formatSelector, choice.label, choice.estimatedBytes, choice.height)
+        val task = DownloadTask("yt-${UUID.randomUUID()}", info.title ?: "YouTube video", info.thumbnail, info.webpageUrl ?: url.trim(), choice.formatSelector, choice.label, choice.estimatedBytes, choice.height, choice.approximateSize)
         downloadTasks.add(0, task)
         saveCompletedHistory()
         page = "downloads"
@@ -951,11 +964,12 @@ private fun YTDownloadScreen() {
                                                 Spacer(Modifier.width(10.dp))
                                                 Column(Modifier.weight(1f)) {
                                                     Text(task.title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                                                    Text(task.qualityLabel + " • " + formatSize(task.estimatedBytes), color = mutedText, fontSize = 11.sp)
+                                                    Text(task.qualityLabel + " • " + (if (task.approximateSize) "~" else "") + formatSize(task.estimatedBytes), color = mutedText, fontSize = 11.sp)
                                                     Text(when(task.state) { "queued" -> tr("في الانتظار", "Queued"); "running" -> tr("قيد التحميل", "Downloading"); "pausing" -> tr("جارٍ الإيقاف", "Pausing"); "paused" -> tr("متوقف مؤقتاً", "Paused"); "completed" -> tr("مكتمل", "Completed"); "cancelling" -> tr("جارٍ الإلغاء", "Cancelling"); "cancelled" -> tr("ملغي", "Cancelled"); else -> tr("فشل", "Failed") }, color = when(task.state) { "completed" -> accent; "failed" -> Color(0xFFFF7777); else -> mutedText }, fontSize = 11.sp)
                                                 }                                            }
                                             LinearProgressIndicator(progress = { task.progress / 100f }, modifier = Modifier.fillMaxWidth(), color = accent)
-                                            Text("${task.progress.toInt()}% • ${task.detail}", color = mutedText, fontSize = 10.sp, maxLines = 2)
+                                            Text("${task.progress.toInt()}% • ${task.detail}", color = mutedText, fontSize = 10.sp, maxLines = 3)
+                                            Text(tr("الوقت المنقضي: ", "Elapsed: ") + formatElapsed(task.elapsedSeconds), color = mutedText, fontSize = 10.sp)
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 if (task.state == "running") OutlinedButton(onClick = { pauseTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إيقاف مؤقت", "Pause")) }
                                                 else if (task.state == "paused" || task.state == "failed") Button(onClick = { resumeTask(task) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("استمرار", "Resume")) }
@@ -1375,69 +1389,65 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val formats = info.formats
     val durationSeconds = info.duration.toLong()
 
-    // Keep every audio stream that can be muxed into MP4. Pairing these with each
-    // compatible video stream provides actual High / Moderate / Low alternatives.
+    // Use one smallest compatible audio stream for video-only formats. Pairing every
+    // language/bitrate audio track with every video stream was creating duplicate-looking rows.
     val audioFormats = formats
         .filter {
             it.vcodec == "none" && it.acodec != null && it.acodec != "none" &&
-                !it.formatId.isNullOrBlank() && it.suffix.lowercase() in setOf("m4a", "mp4")
+                it.formatId.isNotBlank() && it.suffix.lowercase() in setOf("m4a", "mp4")
         }
         .map { it to estimateFormatSize(it, durationSeconds) }
         .distinctBy { it.first.formatId }
-    val smallestAudio = audioFormats.minByOrNull {
-        if (it.second.bytes > 0L) it.second.bytes else Long.MAX_VALUE
-    }
+        .sortedWith(
+            compareBy<Pair<NativeVideoFormat, FormatSizeEstimate>> {
+                if (it.second.bytes > 0L) it.second.bytes else Long.MAX_VALUE
+            }.thenBy { it.first.abr }
+        )
+    val smallestAudio = audioFormats.firstOrNull()
 
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
         val candidates = formats
             .filter {
                 it.height == height && it.vcodec != null && it.vcodec != "none" &&
-                    !it.formatId.isNullOrBlank() &&
-                    (it.suffix.lowercase() in setOf("mp4", "m4v") || (it.acodec != null && it.acodec != "none"))
+                    it.formatId.isNotBlank() &&
+                    (it.suffix.lowercase() in setOf("mp4", "m4v", "webm"))
             }
-            .flatMap { format ->
+            .mapNotNull { format ->
                 val videoEstimate = estimateFormatSize(format, durationSeconds)
                 val hasAudio = format.acodec != null && format.acodec != "none"
-                val selectorOptions = if (hasAudio) {
-                    listOf(
-                        Triple(
-                            format.formatId!!,
-                            videoEstimate.bytes,
-                            videoEstimate.approximate || videoEstimate.bytes == 0L
-                        )
+                if (hasAudio) {
+                    QualityChoice(
+                        height, "${height}p", format.formatId,
+                        videoEstimate.bytes, videoEstimate.approximate
                     )
                 } else {
-                    audioFormats.map { (audio, audioEstimate) ->
-                        Triple(
-                            "${format.formatId}+${audio.formatId}",
-                            videoEstimate.bytes + audioEstimate.bytes,
-                            videoEstimate.approximate || audioEstimate.approximate ||
-                                videoEstimate.bytes == 0L || audioEstimate.bytes == 0L
-                        )
-                    }
-                }
-                selectorOptions.map { (selector, bytes, approximate) ->
-                    QualityChoice(height, "${height}p", selector, bytes, approximate)
+                    val audio = smallestAudio ?: return@mapNotNull null
+                    val totalBytes = videoEstimate.bytes + audio.second.bytes
+                    QualityChoice(
+                        height, "${height}p",
+                        format.formatId + "+" + audio.first.formatId,
+                        totalBytes,
+                        videoEstimate.approximate || audio.second.approximate ||
+                            videoEstimate.bytes == 0L || audio.second.bytes == 0L
+                    )
                 }
             }
             .distinctBy { it.formatSelector }
-            .sortedWith(
-                compareBy<QualityChoice> { if (it.estimatedBytes > 0L) 0 else 1 }
-                    .thenBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE }
-            )
+            .sortedBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE }
+            // If two different itags advertise the same byte size, do not show the
+            // same-looking size twice. Keep the first (smallest transfer) format.
+            .distinctBy { if (it.estimatedBytes > 0L) "bytes:" + it.estimatedBytes else "id:" + it.formatSelector }
 
         val selected = when {
-            candidates.size <= 3 -> candidates.sortedByDescending {
-                if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MIN_VALUE
-            }
+            candidates.size <= 1 -> candidates
+            candidates.size == 2 -> listOf(candidates.last(), candidates.first())
             else -> listOf(
                 candidates.last(),
                 candidates[candidates.size / 2],
                 candidates.first()
             ).distinctBy { it.formatSelector }
         }
-
         selected.forEachIndexed { index, choice ->
             val tier = when {
                 selected.size == 1 -> "Available"
@@ -1450,20 +1460,24 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
             result += choice.copy(label = "${height}p • $tier")
         }
     }
+
     if (smallestAudio != null) {
-        result += QualityChoice(0, "Audio only", smallestAudio.first.formatId, smallestAudio.second.bytes, smallestAudio.second.approximate)
+        result += QualityChoice(
+            0, "Audio only", smallestAudio.first.formatId,
+            smallestAudio.second.bytes, smallestAudio.second.approximate
+        )
     }
     return result
 }
 
 private fun estimateFormatSize(format: NativeVideoFormat, durationSeconds: Long): FormatSizeEstimate {
-    val exactSize = format.fileSize.takeIf { it > 0 } ?: format.fileSizeApproximate.takeIf { it > 0 }
-    if (exactSize != null) return FormatSizeEstimate(exactSize, false)
+    if (format.fileSize > 0L) return FormatSizeEstimate(format.fileSize, false)
+    if (format.fileSizeApproximate > 0L) return FormatSizeEstimate(format.fileSizeApproximate, true)
 
     val bitrateKbps = format.tbr.takeIf { it > 0 } ?: format.abr.takeIf { it > 0 }
-    if (bitrateKbps != null && durationSeconds > 0) {
-        val estimated = (bitrateKbps.toDouble() * 1000.0 / 8.0 * durationSeconds).toLong()
-        if (estimated > 0) return FormatSizeEstimate(estimated, true)
+    if (bitrateKbps != null && durationSeconds > 0L) {
+        val estimated = (bitrateKbps * 1000.0 / 8.0 * durationSeconds).toLong()
+        if (estimated > 0L) return FormatSizeEstimate(estimated, true)
     }
     return FormatSizeEstimate(0L, true)
 }
@@ -1471,6 +1485,14 @@ private fun estimateFormatSize(format: NativeVideoFormat, durationSeconds: Long)
 private fun formatSize(bytes: Long): String {    if (bytes <= 0) return "الحجم غير معروف"
     val mb = bytes / 1024.0 / 1024.0
     return if (mb >= 1024) String.format(Locale.US, "%.2f GB", mb / 1024) else String.format(Locale.US, "%.1f MB", mb)
+}
+
+private fun formatElapsed(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0L)
+    val hours = safe / 3600L
+    val minutes = (safe % 3600L) / 60L
+    val remaining = safe % 60L
+    return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, remaining)
 }
 
 private fun formatDuration(seconds: Int): String {
