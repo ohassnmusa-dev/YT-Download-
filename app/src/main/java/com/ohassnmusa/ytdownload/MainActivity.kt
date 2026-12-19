@@ -78,11 +78,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yausername.ffmpeg.FFmpeg
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
-import com.yausername.youtubedl_android.mapper.VideoFormat
-import com.yausername.youtubedl_android.mapper.VideoInfo
+import com.ohassnmusa.ytdownload.NativeVideoInfo
+import com.ohassnmusa.ytdownload.NativeVideoFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -147,13 +144,13 @@ private fun YTDownloadScreen() {
     var page by remember { mutableStateOf("home") }
     var url by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("ألصق رابط فيديو YouTube للبدء") }
-    var video by remember { mutableStateOf<VideoInfo?>(null) }
+    var video by remember { mutableStateOf<NativeVideoInfo?>(null) }
     var choices by remember { mutableStateOf<List<QualityChoice>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<VideoSearchResult>>(emptyList()) }
     var refinedVideoMetadata by remember { mutableStateOf<VideoResCacheInfo?>(null) }
     var selectedVideoUrl by remember { mutableStateOf<String?>(null) }
     val newPipeRefreshJobs = remember { mutableMapOf<String, Job>() }
-    val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<VideoInfo, List<QualityChoice>>>() }
+    val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<NativeVideoInfo, List<QualityChoice>>>() }
     val prefetchJobs = remember { mutableMapOf<String, Job>() }
     val prefetchSemaphore = remember { Semaphore(3) }
     var openFormatsAfterInspect by remember { mutableStateOf(false) }
@@ -190,26 +187,12 @@ private fun YTDownloadScreen() {
     var activeAudioUri by remember { mutableStateOf<Uri?>(null) }
     var playerBrightness by remember { mutableFloatStateOf(0.75f) }
     var videoLandscape by remember { mutableStateOf(false) }
-    var updating by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
     var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "emerald") ?: "emerald") }
     var buttonColor by remember { mutableStateOf(prefs.getString("button_color", "green") ?: "green") }
     var language by remember { mutableStateOf(prefs.getString("language", "ar") ?: "ar") }
     fun tr(ar: String, en: String) = if (language == "ar") ar else en
 
-    var cookieStatus by remember { mutableStateOf(if (CookieVault.hasCookies(prefs)) tr("ملف Cookies محفوظ ومشفّر", "Encrypted cookies saved") else tr("لم تتم إضافة Cookies", "No cookies imported")) }
-    val cookieLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Cannot read file")
-                    require(raw.contains("# Netscape HTTP Cookie File") || raw.contains("# HTTP Cookie File")) { "Invalid cookies.txt format" }
-                    CookieVault.save(prefs, raw)
-                }
-                cookieStatus = tr("تم حفظ Cookies مشفّرة.", "Cookies encrypted and saved.")
-            } catch (e: Exception) { cookieStatus = friendlyError(e) }
-        }
-    }
     val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
     val pageBackground = if (selectedTheme == "light") Color(0xFFF3F7F4) else when (selectedTheme) { "ocean" -> Color(0xFF071321); "purple" -> Color(0xFF130D1D); else -> Background }
     val panelColor = if (selectedTheme == "light") Color.White else when (selectedTheme) { "ocean" -> Color(0xFF10263D); "purple" -> Color(0xFF251936); else -> SurfaceDark }
@@ -399,91 +382,22 @@ private fun YTDownloadScreen() {
     LaunchedEffect(Unit) {
         restoreCompletedHistory()
         try {
-            withContext(Dispatchers.IO) {
-                YoutubeDL.getInstance().init(context.applicationContext)
-                FFmpeg.getInstance().init(context.applicationContext)
-            }
-            // NewPipe is an independent extraction fallback; if it fails to initialise,
-            // the existing yt-dlp engine and download path must remain available.
-            val newPipeReady = withContext(Dispatchers.IO) {
-                runCatching { NewPipeExtractorEngine.initialize() }.isSuccess
-            }
+            withContext(Dispatchers.IO) { NewPipeExtractorEngine.initialize() }
             engineReady = true
-            engineVersion = withContext(Dispatchers.IO) {
-                YoutubeDL.getInstance().versionName(context.applicationContext) ?: "متاح"
-            }
-            status = if (newPipeReady) "محرك التنزيل وطبقة الاستخراج جاهزان." else "محرك yt-dlp جاهز. طبقة NewPipe غير متاحة حالياً وسيستمر البحث الاحتياطي."
-            refreshFiles()        } catch (e: Exception) {
-            status = "تعذر تهيئة محرك التنزيل: ${friendlyError(e)}"
+            engineVersion = "NewPipe Extractor 0.27.1"
+            status = "محرك NewPipe جاهز للاستخراج والتنزيل."
+            refreshFiles()
+        } catch (e: Exception) {
+            engineReady = false
+            status = "تعذر تهيئة NewPipe: \${friendlyError(e)}"
             engineVersion = "غير جاهز"
         }
     }
 
-    suspend fun fetchVideoInfo(videoUrl: String, processId: String): Pair<VideoInfo, List<QualityChoice>> =
+    suspend fun fetchVideoInfo(videoUrl: String, processId: String): Pair<NativeVideoInfo, List<QualityChoice>> =
         withContext(Dispatchers.IO) {
-            // Cache the complete yt-dlp JSON (including its format IDs) rather than NewPipe
-            // stream URLs. This keeps every cached selector native to yt-dlp and reusable
-            // by the unchanged download path, while avoiding a second extraction on repeat visits.
-            val cachePrefix = "yt_dlp_video_info_"
-            val cacheKey = cachePrefix + videoUrl.hashCode().toUInt().toString(16)
-            val now = System.currentTimeMillis()
-            val cachedEnvelope = prefs.getString(cacheKey, null)
-            if (!cachedEnvelope.isNullOrBlank()) {
-                val cached = runCatching { JSONObject(cachedEnvelope) }.getOrNull()
-                val cachedUrl = cached?.optString("url").orEmpty()
-                val cachedAt = cached?.optLong("fetchedAt", 0L) ?: 0L
-                val cachedJson = cached?.optString("json").orEmpty()
-                if (cachedUrl == videoUrl && cachedJson.isNotBlank() &&
-                    now - cachedAt in 0..300_000L) {
-                    val cachedInfo = runCatching {
-                        YoutubeDL.objectMapper.readValue(cachedJson, VideoInfo::class.java)
-                    }.getOrNull()
-                    if (cachedInfo != null) return@withContext cachedInfo to buildSmallestChoices(cachedInfo)
-                }
-            }
-
-            val cf = CookieVault.temporaryFile(context, prefs)
-            try {
-                val request = YoutubeDLRequest(videoUrl).apply {
-                    addOption("--dump-single-json")
-                    addOption("--no-playlist")
-                    addOption("--skip-download")
-                    addOption("--no-warnings")
-                    addOption("--no-check-formats")
-                    addOption("--socket-timeout", "15")
-                    addOption("--extractor-retries", "1")
-                    if (cf != null) addOption("--cookies", cf.absolutePath)
-                }
-                val response = YoutubeDL.getInstance().execute(request, processId)
-                val info = YoutubeDL.objectMapper.readValue(response.out, VideoInfo::class.java)
-                runCatching {
-                    val envelope = JSONObject().apply {
-                        put("url", videoUrl)
-                        put("fetchedAt", System.currentTimeMillis())
-                        put("json", response.out)
-                    }
-                    prefs.edit().putString(cacheKey, envelope.toString()).apply()
-
-                    // Keep the persistent cache bounded and discard expired entries.
-                    val entries = prefs.all.entries
-                        .filter { it.key.startsWith(cachePrefix) }
-                        .mapNotNull { entry ->
-                            val value = entry.value as? String ?: return@mapNotNull null
-                            val item = runCatching { JSONObject(value) }.getOrNull() ?: return@mapNotNull null
-                            Triple(entry.key, item.optLong("fetchedAt", 0L), value.length)
-                        }
-                    val expired = entries.filter { System.currentTimeMillis() - it.second > 300_000L }
-                    val excess = entries.filterNot { it.first == cacheKey || it in expired }
-                        .sortedByDescending { it.second }
-                        .drop(8)
-                    val editor = prefs.edit()
-                    (expired + excess).forEach { editor.remove(it.first) }
-                    editor.apply()
-                }
-                info to buildSmallestChoices(info)
-            } finally {
-                cf?.delete()
-            }
+            val info = NewPipeExtractorEngine.extractVideoInfo(videoUrl)
+            info to buildSmallestChoices(info)
         }
 
     fun refreshNewPipeMetadata(videoUrl: String, fallback: VideoResCacheInfo? = null) {
@@ -541,81 +455,15 @@ private fun YTDownloadScreen() {
                 if (!isYoutubeLink) {
                     status = "جارٍ البحث في YouTube..."
                     val foundResults = withContext(Dispatchers.IO) {
-                        // First attempt: lightweight direct InnerTube query for immediate display data.
-                        val fastResults = runCatching {
-                            YouTubeFastSearch.search(queryOrUrl, 20)
-                        }.getOrDefault(emptyList())
-
+                        val fastResults = runCatching { YouTubeFastSearch.search(queryOrUrl, 20) }
+                            .getOrDefault(emptyList())
                         if (fastResults.isNotEmpty()) {
                             fastResults.map { item ->
-                                VideoSearchResult(
-                                    title = item.title,
-                                    url = item.url,
-                                    thumbnail = item.thumbnail,
-                                    uploader = item.uploader,
-                                    duration = item.durationSeconds
-                                )
+                                VideoSearchResult(item.title, item.url, item.thumbnail, item.uploader, item.duration)
                             }
                         } else {
-                            // Second attempt: NewPipe's maintained YoutubeSearchExtractor.
-                            val newPipeResults = runCatching {
-                                NewPipeExtractorEngine.search(queryOrUrl, 20)
-                            }.getOrDefault(emptyList())
-
-                            if (newPipeResults.isNotEmpty()) {
-                                newPipeResults.map { item ->
-                                    VideoSearchResult(
-                                        title = item.title,
-                                        url = item.url,
-                                        thumbnail = item.thumbnailUrl,
-                                        uploader = item.uploader,
-                                        duration = item.durationSeconds
-                                    )
-                                }
-                            } else {
-                                // Last compatibility fallback: the existing yt-dlp search path.
-                                val cf = CookieVault.temporaryFile(context, prefs)
-                                try {
-                                    val request = YoutubeDLRequest("ytsearch6:$queryOrUrl").apply {
-                                        addOption("--dump-single-json")
-                                        addOption("--flat-playlist")
-                                        addOption("--skip-download")
-                                        addOption("--no-check-formats")
-                                        addOption("--no-warnings")
-                                        addOption("--ignore-errors")
-                                        addOption("--playlist-end", "6")
-                                        addOption("--socket-timeout", "12")
-                                        addOption("--extractor-retries", "1")
-                                        addOption("--retries", "1")
-                                        if (cf != null) addOption("--cookies", cf.absolutePath)
-                                    }
-                                    val response = YoutubeDL.getInstance().execute(request, VIDEO_SEARCH_PROCESS_ID)
-                                    val root = JSONObject(response.out)
-                                    val entries = root.optJSONArray("entries") ?: JSONArray()
-                                    buildList {
-                                        for (index in 0 until entries.length()) {
-                                            val entry = entries.optJSONObject(index) ?: continue
-                                            val id = entry.optString("id")
-                                            val rawUrl = entry.optString("webpage_url").takeIf { it.startsWith("http") }
-                                                ?: entry.optString("url").takeIf { it.startsWith("http") }
-                                            val videoUrl = rawUrl ?: if (id.isNotBlank()) "https://www.youtube.com/watch?v=$id" else ""
-                                            if (videoUrl.isBlank()) continue
-                                            val thumbnail = entry.optString("thumbnail").takeIf { it.startsWith("http") }
-                                                ?: entry.optJSONArray("thumbnails")?.let { thumbs ->
-                                                    (0 until thumbs.length()).mapNotNull { thumbs.optJSONObject(it)?.optString("url")?.takeIf { value -> value.startsWith("http") } }.lastOrNull()
-                                                }
-                                            add(VideoSearchResult(
-                                                title = entry.optString("title", "YouTube video"),
-                                                url = videoUrl,
-                                                thumbnail = thumbnail,
-                                                uploader = entry.optString("uploader").ifBlank { entry.optString("channel") },
-                                                duration = entry.optInt("duration")
-                                            ))
-                                        }
-                                    }
-                                } finally {
-                                    cf?.delete()
-                                }
+                            NewPipeExtractorEngine.search(queryOrUrl, 20).map { item ->
+                                VideoSearchResult(item.title, item.url, item.thumbnailUrl, item.uploader, item.durationSeconds)
                             }
                         }
                     }
@@ -670,84 +518,43 @@ private fun YTDownloadScreen() {
         if (task.state == "completed" || task.state == "cancelled" || downloadJobs[task.id]?.isActive == true) return
         task.pauseRequested.set(false)
         downloadJobs[task.id] = scope.launch {
-            var completedOutput: File? = null
             downloadSemaphore.withPermit {
                 if (task.pauseRequested.get() || task.state == "cancelled") return@withPermit
                 task.state = "running"
-                task.detail = "جارٍ التنزيل..."
+                task.detail = "جارٍ التنزيل عبر NewPipe..."
                 saveCompletedHistory()
                 try {
-                    withContext(Dispatchers.IO) {
+                    val output = withContext(Dispatchers.IO) {
                         val folder = downloadFolder()
                         if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
                         val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
-                        val cf = CookieVault.temporaryFile(context, prefs)
-                        try {
-                            fun makeRequest(selector: String, outputSuffix: String): YoutubeDLRequest {
-                                return YoutubeDLRequest(task.sourceUrl).apply {
-                                    addOption("-f", selector)
-                                    addOption("-o", File(folder, "$safeTitle-${task.qualityLabel}$outputSuffix.%(ext)s").absolutePath)
-                                    addOption("--no-mtime")
-                                    addOption("--newline")
-                                    addOption("--no-playlist")
-                                    addOption("--windows-filenames")
-                                    addOption("--continue")
-                                    // Run independent HLS/DASH fragment transfers concurrently where supported.
-                                    addOption("--concurrent-fragments", "4")
-                                    if (cf != null) addOption("--cookies", cf.absolutePath)
-                                }
-                            }
-                            val progressCallback: (Float, Long, String) -> Unit = { pct, eta, line ->
+                        val safeQuality = task.qualityLabel.replace(' ', '_').replace('•', '-')
+                        NewPipeNativeDownloader.download(
+                            videoUrl = task.sourceUrl,
+                            formatSelector = task.formatSelector,
+                            outputBase = File(folder, "\${safeTitle}-\${safeQuality}"),
+                            shouldStop = { task.pauseRequested.get() || task.state == "cancelled" },
+                            onProgress = { pct, eta, line ->
                                 task.progress = pct.coerceIn(0f, 100f)
-                                task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130)
+                                task.detail = if (eta > 0) "\${line} • \${eta}s" else line.take(130)
                             }
-                            val nativeOutput = runCatching {
-                                NewPipeNativeDownloader.downloadProgressiveMuxed(
-                                    videoUrl = task.sourceUrl,
-                                    targetHeight = task.height,
-                                    requestedFormatSelector = task.formatSelector,
-                                    outputBase = File(folder, "$safeTitle-${task.qualityLabel}-newpipe"),
-                                    shouldStop = { task.pauseRequested.get() || task.state == "cancelled" },
-                                    onProgress = progressCallback
-                                )
-                            }.getOrNull()
-                            if (task.pauseRequested.get() || task.state == "cancelled") {
-                                throw java.io.InterruptedIOException("Download paused or cancelled")
-                            }
-                            if (nativeOutput == null) {
-                                task.detail = "المسار المباشر غير متاح لهذه الجودة؛ نستخدم محرك yt-dlp..."
-                                task.progress = 0f
-                                try {
-                                    YoutubeDL.getInstance().execute(makeRequest(task.formatSelector, ""), task.id, progressCallback)
-                                } catch (first: Exception) {
-                                    val message = first.message.orEmpty()
-                                    if (!message.contains("Requested format is not available", ignoreCase = true)) throw first
-                                    task.detail = "التنسيق المحدد لم يعد متاحاً؛ نجرب بديلاً للدقة نفسها..."
-                                    task.progress = 0f
-                                    val fallback = "bestvideo[height=${task.height}]+bestaudio/best[height=${task.height}]/best[height<=${task.height}]"
-                                    YoutubeDL.getInstance().execute(makeRequest(fallback, "-fallback"), task.id, progressCallback)
-                                }
-                            } else {
-                                completedOutput = nativeOutput
-                            }
-                        } finally { cf?.delete() }
-                        completedOutput = folder.listFiles()
-                            ?.filter { it.isFile && it.length() > 0L && it.name.startsWith(safeTitle + "-") && !it.name.endsWith(".part") }
-                            ?.maxByOrNull { it.lastModified() }
+                        )
                     }
-                    val stagedFile = completedOutput
-                    if (stagedFile != null) {
-                        val published = runCatching { withContext(Dispatchers.IO) { publishVideoToGallery(stagedFile) } }.getOrNull()
-                        task.detail = if (published != null) "اكتمل التنزيل • محفوظ في Movies/YT Download" else "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
-                    } else {                        task.detail = "اكتمل التنزيل"
-                    }
+                    if (task.pauseRequested.get() || task.state == "cancelled") throw java.io.InterruptedIOException("Download paused or cancelled")
+                    val published = runCatching { withContext(Dispatchers.IO) { publishVideoToGallery(output) } }.getOrNull()
+                    task.detail = if (published != null) "اكتمل التنزيل • محفوظ في Movies/YT Download" else "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
                     task.progress = 100f
                     task.state = "completed"
                     saveCompletedHistory()
                     refreshFiles()
                 } catch (e: Exception) {
-                    if (task.pauseRequested.get()) { task.state = "paused"; task.detail = "متوقف مؤقتاً — يمكن الاستمرار" }
-                    else if (task.state != "cancelled") { task.state = "failed"; task.detail = friendlyError(e) }
+                    if (task.pauseRequested.get()) {
+                        task.state = "paused"
+                        task.detail = "متوقف مؤقتاً — يمكن الاستمرار"
+                    } else if (task.state != "cancelled") {
+                        task.state = "failed"
+                        task.detail = friendlyError(e)
+                    }
                     saveCompletedHistory()
                 }
             }
@@ -769,7 +576,7 @@ private fun YTDownloadScreen() {
         task.state = "pausing"
         task.detail = "جارٍ إيقاف العملية لحفظ الجزء المنزّل..."
         saveCompletedHistory()
-        scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
+        
     }
 
     fun resumeTask(task: DownloadTask) {
@@ -795,45 +602,14 @@ private fun YTDownloadScreen() {
         status = "تم إلغاء الفحص."
         video = null
         choices = emptyList()
-        val pendingPrefetch = prefetchJobs.toMap()
-        pendingPrefetch.forEach { (resultUrl, job) ->
-            job.cancel()
-            scope.launch(Dispatchers.IO) {
-                runCatching { YoutubeDL.getInstance().destroyProcessById("yt-prefetch-${resultUrl.hashCode()}") }
-            }
-        }
+        prefetchJobs.values.forEach { it.cancel() }
         prefetchJobs.clear()
-        scope.launch(Dispatchers.IO) {
-            runCatching { YoutubeDL.getInstance().destroyProcessById(VIDEO_INFO_PROCESS_ID) }
-            runCatching { YoutubeDL.getInstance().destroyProcessById(VIDEO_SEARCH_PROCESS_ID) }
-            runCatching { YoutubeDL.getInstance().destroyProcessById(DOWNLOAD_PROCESS_ID) }
-        }
     }
 
     fun updateEngine() {
-        if (!engineReady || updating) return
-        updating = true
-        status = "جارٍ تحديث yt-dlp..."
-        scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
-                }
-                engineVersion = withContext(Dispatchers.IO) {
-                    YoutubeDL.getInstance().versionName(context.applicationContext) ?: "محدّث"
-                }
-                status = when (result) {
-                    YoutubeDL.UpdateStatus.DONE -> "تم تحديث محرك yt-dlp."
-                    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "المحرك محدث بالفعل."
-                    else -> "انتهى فحص التحديث."
-                }
-            } catch (e: Exception) {
-                status = "تعذر تحديث المحرك: ${friendlyError(e)}"
-            } finally {
-                updating = false
-            }
-        }
+        status = "NewPipe Extractor مدمج مع التطبيق؛ تحديثه يتطلب إصداراً جديداً."
     }
+
 
     // Audio is owned by AudioPlaybackService, not by this Compose screen.
     DisposableEffect(context) {
@@ -1362,10 +1138,8 @@ private fun YTDownloadScreen() {
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(tr("محرك التنزيل", "Download engine"), color = foreground, fontWeight = FontWeight.Bold)
-                                Text("yt-dlp: $engineVersion", color = Muted, fontSize = 12.sp)
-                                Button(onClick = { updateEngine() }, enabled = engineReady && !updating, colors = ButtonDefaults.buttonColors(containerColor = Emerald)) {
-                                    Text(if (updating) "جارٍ التحديث..." else "تحديث yt-dlp", color = Background)
-                                }
+                                Text("Download engine: $engineVersion", color = Muted, fontSize = 12.sp)
+                                Text("NewPipe engine is bundled with this app.", color = Muted, fontSize = 12.sp)
                                 Text(tr("يحتوي المحرك على QuickJS مدمجًا لتشغيل JavaScript المطلوب لبعض منصات الفيديو.", "The engine includes QuickJS for JavaScript required by some video platforms."), color = mutedText, fontSize = 11.sp)
                             }
                         }
@@ -1406,12 +1180,6 @@ private fun YTDownloadScreen() {
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(tr("تسجيل الدخول وملف Cookies", "Sign-in & Cookies"), color = foreground, fontWeight = FontWeight.Bold)
-                                Text(tr("سجّل الدخول إلى YouTube في المتصفح ثم استورد ملف cookies.txt. لا تدخل كلمة مرور Google هنا.", "Sign in to YouTube in your browser, then import cookies.txt. Never enter your Google password here."), color = mutedText, fontSize = 12.sp)
-                                OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))) }, modifier = Modifier.fillMaxWidth()) { Text(tr("فتح YouTube", "Open YouTube")) }
-                                Button(onClick = { cookieLauncher.launch(arrayOf("text/*", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth()) { Text(tr("استيراد cookies.txt", "Import cookies.txt")) }
-                                Text(cookieStatus, color = mutedText, fontSize = 12.sp)
-                                OutlinedButton(onClick = { CookieVault.clear(prefs); cookieStatus = tr("تم حذف Cookies", "Cookies deleted") }) { Text(tr("حذف Cookies", "Delete cookies")) }
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
                                 Text("YT Download • Version 1.9.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
@@ -1484,14 +1252,14 @@ private fun YTDownloadScreen() {
     }
 }
 
-private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
-    val formats = info.formats ?: return emptyList()
+private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
+    val formats = info.formats
     val durationSeconds = info.duration.toLong()
 
     // Prefer audio formats with a measurable size. When YouTube omits size metadata,
     // use yt-dlp's bestaudio selector rather than hiding otherwise valid video resolutions.
     val audioFormats = formats
-        .filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && !it.formatId.isNullOrBlank() }
+        .filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && !it.formatId.isNullOrBlank() && it.suffix.lowercase() in setOf("m4a", "mp4") }
         .map { it to estimateFormatSize(it, durationSeconds) }
     val smallestAudio = audioFormats
         .filter { it.second.bytes > 0 }
@@ -1500,7 +1268,7 @@ private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
         val candidates = formats
-            .filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() }
+            .filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() && it.suffix.lowercase() in setOf("mp4", "m4v") }
             .mapNotNull { format ->
                 val videoEstimate = estimateFormatSize(format, durationSeconds)
                 val hasAudio = format.acodec != null && format.acodec != "none"
@@ -1540,10 +1308,13 @@ private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
             result += choice.copy(label = "${height}p • $tier")
         }
     }
+    if (smallestAudio != null) {
+        result += QualityChoice(0, "Audio only", smallestAudio.first.formatId, smallestAudio.second.bytes, smallestAudio.second.approximate)
+    }
     return result
 }
 
-private fun estimateFormatSize(format: VideoFormat, durationSeconds: Long): FormatSizeEstimate {
+private fun estimateFormatSize(format: NativeVideoFormat, durationSeconds: Long): FormatSizeEstimate {
     val exactSize = format.fileSize.takeIf { it > 0 } ?: format.fileSizeApproximate.takeIf { it > 0 }
     if (exactSize != null) return FormatSizeEstimate(exactSize, false)
 
