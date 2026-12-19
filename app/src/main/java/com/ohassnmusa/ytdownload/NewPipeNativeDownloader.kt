@@ -75,8 +75,8 @@ internal object NewPipeNativeDownloader {
         require(videoSuffix in setOf("mp4", "m4v") && audioSuffix in setOf("m4a", "mp4")) {
             "This video/audio container combination cannot be safely muxed on this device"
         }
-        val videoFile = File(folder, outputBase.name + ".video.part")
-        val audioFile = File(folder, outputBase.name + ".audio.part")
+        val videoFile = File(folder, outputBase.name + ".video.mp4")
+        val audioFile = File(folder, outputBase.name + ".audio.m4a")
         val output = File(folder, outputBase.name + ".mp4")
         downloadUrl(video.content, videoFile, shouldStop) { pct, eta, line ->
             onProgress(pct * 0.48f, eta, "Video • $line")
@@ -100,6 +100,7 @@ internal object NewPipeNativeDownloader {
     ) {
         require(mediaUrl.startsWith("http")) { "NewPipe returned a non-HTTP stream" }
         val partial = if (output.name.endsWith(".part")) output else File(output.absolutePath + ".part")
+        if (output.isFile && output.length() > 0L) return
         val resumeAt = partial.takeIf { it.isFile }?.length() ?: 0L
         val connection = (URL(mediaUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 18_000
