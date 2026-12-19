@@ -98,6 +98,9 @@ internal object NewPipeNativeDownloader {
         onProgress: (Float, Long, String) -> Unit
     ): File {
         NewPipeExtractorEngine.initialize()
+        if (formatSelector.startsWith("web:")) {
+            return downloadWebEmbed(videoUrl, formatSelector, outputBase, shouldStop, onProgress)
+        }
         val info = NewPipeExtractorEngine.takeCachedStreamInfo(videoUrl)
             ?: StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
         val folder = outputBase.parentFile ?: outputBase.absoluteFile.parentFile
@@ -196,6 +199,64 @@ internal object NewPipeNativeDownloader {
         videoFile.delete()
         audioFile.delete()
         onProgress(100f, 0L, "NewPipe • complete")
+        return output
+    }
+
+    private fun downloadWebEmbed(
+        videoUrl: String,
+        selector: String,
+        outputBase: File,
+        shouldStop: () -> Boolean,
+        onProgress: (Float, Long, String) -> Unit
+    ): File {
+        if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+        val folder = outputBase.parentFile ?: outputBase.absoluteFile.parentFile
+        requireNotNull(folder)
+        if (!folder.exists() && !folder.mkdirs()) error("Cannot create download folder")
+
+        val media = YoutubeWebEmbedExtractor.resolveStreams(videoUrl, selector)
+        require(media.isNotEmpty()) { "Embedded player returned no selected media" }
+
+        if (media.size == 1) {
+            val selected = media.single()
+            val extension = selected.suffix.takeIf { it.matches(Regex("[A-Za-z0-9]{2,5}")) }
+                ?: if (selected.isAudio) "m4a" else "mp4"
+            val output = File(folder, outputBase.name + "." + extension)
+            downloadUrl(selected.url, output, shouldStop, outputBase.absolutePath) { pct, eta, line ->
+                onProgress(pct, eta, "Embedded • $line")
+            }
+            onProgress(100f, 0L, "Embedded player • complete")
+            return output
+        }
+
+        require(media.size == 2) { "Unsupported embedded stream combination" }
+        val video = media.firstOrNull { !it.isAudio }
+            ?: throw IllegalStateException("Embedded video stream is missing")
+        val audio = media.firstOrNull { it.isAudio }
+            ?: throw IllegalStateException("Embedded audio stream is missing")
+        val videoSuffix = video.suffix.lowercase()
+        val audioSuffix = audio.suffix.lowercase()
+        require(videoSuffix in setOf("mp4", "m4v") && audioSuffix in setOf("m4a", "mp4")) {
+            "Embedded video/audio container cannot be safely muxed on this device"
+        }
+
+        val videoFile = File(folder, outputBase.name + ".video.mp4")
+        val audioFile = File(folder, outputBase.name + ".audio.m4a")
+        val output = File(folder, outputBase.name + ".mp4")
+        try {
+            downloadUrl(video.url, videoFile, shouldStop, outputBase.absolutePath) { pct, eta, line ->
+                onProgress(pct * 0.48f, eta, "Video • Embedded • $line")
+            }
+            downloadUrl(audio.url, audioFile, shouldStop, outputBase.absolutePath) { pct, eta, line ->
+                onProgress(48f + pct * 0.48f, eta, "Audio • Embedded • $line")
+            }
+            if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+            muxMp4(videoFile, audioFile, output, shouldStop)
+        } finally {
+            videoFile.delete()
+            audioFile.delete()
+        }
+        onProgress(100f, 0L, "Embedded player • complete")
         return output
     }
 
