@@ -48,6 +48,19 @@ class YoutubePoTokenProvider(private val context: Context) : PoTokenProvider {
     }
 
     /**
+     * WEB_EMBEDDED_PLAYER uses a single PO token minted from visitorData for both the
+     * player request and streaming URLs. The WEB generator already creates that streaming token
+     * after initializing BotGuard, so reuse it in both embed slots.
+     */
+    fun getWebEmbeddedPlayerPoToken(videoId: String): PoTokenResult? {
+        val webResult = getWebClientPoToken(videoId) ?: return null
+        val embeddedToken = webResult.streamingDataPoToken
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        return PoTokenResult(webResult.visitorData, embeddedToken, embeddedToken)
+    }
+
+    /**
      * @param forceRecreate whether to force the recreation of [webPoTokenGenerator], to be used in
      * case the current [webPoTokenGenerator] threw an error last time
      * [PoTokenGenerator.generatePoToken] was called
