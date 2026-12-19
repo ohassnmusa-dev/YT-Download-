@@ -216,7 +216,7 @@ internal object NewPipeExtractorEngine {
 
 /**
  * Process-local metadata cache. A refreshed record contains descriptive metadata only,
- * never expiring media URLs or a replacement for the app's existing yt-dlp format choices.
+ * never expiring media URLs or a replacement for the app's format choices.
  */
 internal object VideoResInfoCache {
     private const val CACHE_TTL_MILLIS = 5 * 60 * 1000L
