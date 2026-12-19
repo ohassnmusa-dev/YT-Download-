@@ -917,6 +917,21 @@ private fun YTDownloadScreen() {
                                 }
                             }
                         }
+                        if (video == null) {
+                            refinedVideoMetadata?.let { metadata ->
+                                Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (!metadata.thumbnailUrl.isNullOrBlank()) {
+                                            AsyncImage(model = metadata.thumbnailUrl, contentDescription = "Video thumbnail", modifier = Modifier.fillMaxWidth().height(170.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        }
+                                        Text(metadata.title, color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
+                                        if (metadata.uploader.isNotBlank()) Text(tr("القناة", "Channel") + ": " + metadata.uploader, color = mutedText, fontSize = 12.sp)
+                                        if (metadata.durationSeconds > 0) Text(tr("المدة", "Duration") + ": " + formatDuration(metadata.durationSeconds), color = mutedText, fontSize = 12.sp)
+                                        Text(tr("يتم استكمال بيانات التنسيقات عبر yt-dlp...", "Format details are being completed by yt-dlp..."), color = accent, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
                         if (video == null && !busy && searchResults.isEmpty()) {
                             Box(Modifier.fillMaxWidth().height(190.dp).background(panelColor, RoundedCornerShape(22.dp)), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
