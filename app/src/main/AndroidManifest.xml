@@ -12,7 +12,7 @@
         android:icon="@drawable/yt_download_icon"
         android:roundIcon="@drawable/yt_download_icon"
         android:extractNativeLibs="true"
-        android:label="YT Download"
+        android:label="YT Download Test"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <provider

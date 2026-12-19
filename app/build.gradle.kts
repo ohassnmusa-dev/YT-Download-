@@ -7,16 +7,14 @@ plugins {
 android {
     namespace = "com.ohassnmusa.ytdownload"
     compileSdk = 35
-
     defaultConfig {
-        applicationId = "com.ohassnmusa.ytdownload"
+        applicationId = "com.ohassnmusa.ytdownload.test"
         minSdk = 24
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.8.3"
+        versionCode = 13
+        versionName = "1.9.0"
         ndk { abiFilters += "arm64-v8a" }
     }
-
     signingConfigs {
         create("release") {
             storeFile = file(System.getenv("YT_RELEASE_STORE_FILE") ?: "release-key.keystore")
@@ -25,23 +23,21 @@ android {
             keyPassword = System.getenv("YT_RELEASE_STORE_PASSWORD") ?: ""
         }
     }
-
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    packaging {
-        jniLibs { useLegacyPackaging = true }
-    }
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 dependencies {
@@ -57,6 +53,9 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    implementation("org.mozilla:rhino:1.8.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
     implementation("com.fasterxml.jackson.core:jackson-databind:2.11.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

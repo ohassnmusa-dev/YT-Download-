@@ -150,6 +150,9 @@ private fun YTDownloadScreen() {
     var video by remember { mutableStateOf<VideoInfo?>(null) }
     var choices by remember { mutableStateOf<List<QualityChoice>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<VideoSearchResult>>(emptyList()) }
+    var refinedVideoMetadata by remember { mutableStateOf<VideoResCacheInfo?>(null) }
+    var selectedVideoUrl by remember { mutableStateOf<String?>(null) }
+    val newPipeRefreshJobs = remember { mutableMapOf<String, Job>() }
     val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<VideoInfo, List<QualityChoice>>>() }
     val prefetchJobs = remember { mutableMapOf<String, Job>() }
     val prefetchSemaphore = remember { Semaphore(3) }
@@ -400,11 +403,16 @@ private fun YTDownloadScreen() {
                 YoutubeDL.getInstance().init(context.applicationContext)
                 FFmpeg.getInstance().init(context.applicationContext)
             }
+            // NewPipe is an independent extraction fallback; if it fails to initialise,
+            // the existing yt-dlp engine and download path must remain available.
+            val newPipeReady = withContext(Dispatchers.IO) {
+                runCatching { NewPipeExtractorEngine.initialize() }.isSuccess
+            }
             engineReady = true
             engineVersion = withContext(Dispatchers.IO) {
                 YoutubeDL.getInstance().versionName(context.applicationContext) ?: "متاح"
             }
-            status = "محرك التنزيل جاهز. ألصق رابطاً أو ابحث عن فيديو على YouTube."
+            status = if (newPipeReady) "محرك التنزيل وطبقة الاستخراج جاهزان." else "محرك yt-dlp جاهز. طبقة NewPipe غير متاحة حالياً وسيستمر البحث الاحتياطي."
             refreshFiles()        } catch (e: Exception) {
             status = "تعذر تهيئة محرك التنزيل: ${friendlyError(e)}"
             engineVersion = "غير جاهز"
@@ -433,6 +441,29 @@ private fun YTDownloadScreen() {
             }
         }
 
+    fun refreshNewPipeMetadata(videoUrl: String, fallback: VideoResCacheInfo? = null) {
+        selectedVideoUrl = videoUrl
+        if (newPipeRefreshJobs[videoUrl]?.isActive == true) return
+        refinedVideoMetadata = YoutubeLinkRefresher.cached(videoUrl) ?: fallback
+        val job = scope.launch {
+            val refreshed = runCatching {
+                withContext(Dispatchers.IO) { YoutubeLinkRefresher.refresh(videoUrl) }
+            }.getOrNull()
+            if (refreshed != null && selectedVideoUrl == videoUrl) {
+                refinedVideoMetadata = refreshed
+                searchResults = searchResults.map { item ->
+                    if (item.url == videoUrl) item.copy(
+                        title = refreshed.title,
+                        thumbnail = refreshed.thumbnailUrl ?: item.thumbnail,
+                        uploader = refreshed.uploader.ifBlank { item.uploader },
+                        duration = refreshed.durationSeconds.takeIf { it > 0 } ?: item.duration
+                    ) else item
+                }
+            }
+        }
+        newPipeRefreshJobs[videoUrl] = job
+    }
+
     fun inspectVideo(input: String = url, showFormatsOnComplete: Boolean = false) {
         val queryOrUrl = input.trim()
         val host = runCatching { Uri.parse(queryOrUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
@@ -453,59 +484,100 @@ private fun YTDownloadScreen() {
         video = null
         choices = emptyList()
         searchResults = emptyList()
+        if (isYoutubeLink) {
+            refreshNewPipeMetadata(queryOrUrl)
+        } else {
+            selectedVideoUrl = null
+            refinedVideoMetadata = null
+        }
 
         scope.launch {
             try {
                 if (!isYoutubeLink) {
                     status = "جارٍ البحث في YouTube..."
                     val foundResults = withContext(Dispatchers.IO) {
-                        val cf = CookieVault.temporaryFile(context, prefs)
-                        try {
-                            val request = YoutubeDLRequest("ytsearch6:$queryOrUrl").apply {
-                                addOption("--dump-single-json")
-                                addOption("--flat-playlist")
-                                addOption("--skip-download")
-                                addOption("--no-check-formats")
-                                addOption("--no-warnings")
-                                addOption("--ignore-errors")
-                                addOption("--playlist-end", "6")
-                                addOption("--socket-timeout", "12")
-                                addOption("--extractor-retries", "1")
-                                addOption("--retries", "1")
-                                if (cf != null) addOption("--cookies", cf.absolutePath)
+                        // First attempt: lightweight direct InnerTube query for immediate display data.
+                        val fastResults = runCatching {
+                            YouTubeFastSearch.search(queryOrUrl, 20)
+                        }.getOrDefault(emptyList())
+
+                        if (fastResults.isNotEmpty()) {
+                            fastResults.map { item ->
+                                VideoSearchResult(
+                                    title = item.title,
+                                    url = item.url,
+                                    thumbnail = item.thumbnail,
+                                    uploader = item.uploader,
+                                    duration = item.durationSeconds
+                                )
                             }
-                            val response = YoutubeDL.getInstance().execute(request, VIDEO_SEARCH_PROCESS_ID)
-                            val root = JSONObject(response.out)
-                            val entries = root.optJSONArray("entries") ?: JSONArray()
-                            buildList {
-                                for (index in 0 until entries.length()) {
-                                    val entry = entries.optJSONObject(index) ?: continue
-                                    val id = entry.optString("id")
-                                    val rawUrl = entry.optString("webpage_url").takeIf { it.startsWith("http") }
-                                        ?: entry.optString("url").takeIf { it.startsWith("http") }
-                                    val videoUrl = rawUrl ?: if (id.isNotBlank()) "https://www.youtube.com/watch?v=$id" else ""
-                                    if (videoUrl.isBlank()) continue
-                                    val thumbnail = entry.optString("thumbnail").takeIf { it.startsWith("http") }
-                                        ?: entry.optJSONArray("thumbnails")?.let { thumbs ->
-                                            (0 until thumbs.length()).mapNotNull { thumbs.optJSONObject(it)?.optString("url")?.takeIf { value -> value.startsWith("http") } }.lastOrNull()
+                        } else {
+                            // Second attempt: NewPipe's maintained YoutubeSearchExtractor.
+                            val newPipeResults = runCatching {
+                                NewPipeExtractorEngine.search(queryOrUrl, 20)
+                            }.getOrDefault(emptyList())
+
+                            if (newPipeResults.isNotEmpty()) {
+                                newPipeResults.map { item ->
+                                    VideoSearchResult(
+                                        title = item.title,
+                                        url = item.url,
+                                        thumbnail = item.thumbnailUrl,
+                                        uploader = item.uploader,
+                                        duration = item.durationSeconds
+                                    )
+                                }
+                            } else {
+                                // Last compatibility fallback: the existing yt-dlp search path.
+                                val cf = CookieVault.temporaryFile(context, prefs)
+                                try {
+                                    val request = YoutubeDLRequest("ytsearch6:$queryOrUrl").apply {
+                                        addOption("--dump-single-json")
+                                        addOption("--flat-playlist")
+                                        addOption("--skip-download")
+                                        addOption("--no-check-formats")
+                                        addOption("--no-warnings")
+                                        addOption("--ignore-errors")
+                                        addOption("--playlist-end", "6")
+                                        addOption("--socket-timeout", "12")
+                                        addOption("--extractor-retries", "1")
+                                        addOption("--retries", "1")
+                                        if (cf != null) addOption("--cookies", cf.absolutePath)
+                                    }
+                                    val response = YoutubeDL.getInstance().execute(request, VIDEO_SEARCH_PROCESS_ID)
+                                    val root = JSONObject(response.out)
+                                    val entries = root.optJSONArray("entries") ?: JSONArray()
+                                    buildList {
+                                        for (index in 0 until entries.length()) {
+                                            val entry = entries.optJSONObject(index) ?: continue
+                                            val id = entry.optString("id")
+                                            val rawUrl = entry.optString("webpage_url").takeIf { it.startsWith("http") }
+                                                ?: entry.optString("url").takeIf { it.startsWith("http") }
+                                            val videoUrl = rawUrl ?: if (id.isNotBlank()) "https://www.youtube.com/watch?v=$id" else ""
+                                            if (videoUrl.isBlank()) continue
+                                            val thumbnail = entry.optString("thumbnail").takeIf { it.startsWith("http") }
+                                                ?: entry.optJSONArray("thumbnails")?.let { thumbs ->
+                                                    (0 until thumbs.length()).mapNotNull { thumbs.optJSONObject(it)?.optString("url")?.takeIf { value -> value.startsWith("http") } }.lastOrNull()
+                                                }
+                                            add(VideoSearchResult(
+                                                title = entry.optString("title", "YouTube video"),
+                                                url = videoUrl,
+                                                thumbnail = thumbnail,
+                                                uploader = entry.optString("uploader").ifBlank { entry.optString("channel") },
+                                                duration = entry.optInt("duration")
+                                            ))
                                         }
-                                    add(VideoSearchResult(
-                                        title = entry.optString("title", "YouTube video"),
-                                        url = videoUrl,
-                                        thumbnail = thumbnail,
-                                        uploader = entry.optString("uploader").ifBlank { entry.optString("channel") },
-                                        duration = entry.optInt("duration")
-                                    ))
+                                    }
+                                } finally {
+                                    cf?.delete()
                                 }
                             }
-                        } finally {
-                            cf?.delete()
                         }
                     }
                     if (requestId != inspectRequestId) return@launch
                     searchResults = foundResults
-                    status = if (foundResults.isEmpty()) "لم نعثر على نتائج. جرّب كلمات بحث أخرى." else "تم العثور على ${foundResults.size} نتائج. جارٍ تجهيز بيانات أول نتيجتين..."                    // Prepare metadata for every visible result concurrently, with a small cap.
-                    foundResults.forEach { result ->
+                    status = if (foundResults.isEmpty()) "لم نعثر على نتائج. جرّب كلمات بحث أخرى." else "تم العثور على ${foundResults.size} نتائج بسرعة. جارٍ تجهيز بيانات أول 3 نتائج..."                    // Prioritise only the first few results to keep the UI responsive.
+                    foundResults.take(3).forEach { result ->
                         if (prefetchedVideoInfo.containsKey(result.url) || prefetchJobs[result.url]?.isActive == true) return@forEach
                         val job = scope.launch {
                             prefetchSemaphore.withPermit {
@@ -800,6 +872,10 @@ private fun YTDownloadScreen() {
                                     Card(
                                         modifier = Modifier.fillMaxWidth().clickable {
                                             url = result.url
+                                            val immediateMetadata = YoutubeLinkRefresher.cached(result.url)
+                                                ?: VideoResCacheInfo(result.url, result.title, result.uploader, result.thumbnail, result.duration, System.currentTimeMillis())
+                                            refinedVideoMetadata = immediateMetadata
+                                            refreshNewPipeMetadata(result.url, immediateMetadata)
                                             val cached = prefetchedVideoInfo[result.url]
                                             if (cached != null) {                                                video = cached.first
                                                 choices = cached.second
@@ -843,6 +919,21 @@ private fun YTDownloadScreen() {
                                                 Text(tr("اختيار وتحميل", "Select & download"), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                        if (video == null) {
+                            refinedVideoMetadata?.let { metadata ->
+                                Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (!metadata.thumbnailUrl.isNullOrBlank()) {
+                                            AsyncImage(model = metadata.thumbnailUrl, contentDescription = "Video thumbnail", modifier = Modifier.fillMaxWidth().height(170.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        }
+                                        Text(metadata.title, color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
+                                        if (metadata.uploader.isNotBlank()) Text(tr("القناة", "Channel") + ": " + metadata.uploader, color = mutedText, fontSize = 12.sp)
+                                        if (metadata.durationSeconds > 0) Text(tr("المدة", "Duration") + ": " + formatDuration(metadata.durationSeconds), color = mutedText, fontSize = 12.sp)
+                                        Text(tr("يتم استكمال بيانات التنسيقات عبر yt-dlp...", "Format details are being completed by yt-dlp..."), color = accent, fontSize = 11.sp)
                                     }
                                 }
                             }
@@ -1258,7 +1349,7 @@ private fun YTDownloadScreen() {
                                 Text(cookieStatus, color = mutedText, fontSize = 12.sp)
                                 OutlinedButton(onClick = { CookieVault.clear(prefs); cookieStatus = tr("تم حذف Cookies", "Cookies deleted") }) { Text(tr("حذف Cookies", "Delete cookies")) }
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("YT Download • Version 1.8.0", color = mutedText, fontSize = 12.sp)
+                                Text("YT Download • Version 1.9.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Button(onClick = {
                                     runCatching {

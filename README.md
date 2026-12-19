@@ -59,3 +59,26 @@ GitHub Actions builds an APK for `arm64-v8a`. A signed Release APK is produced b
 ## Version 1.8.1
 - Selecting a search result now waits for its existing background metadata prefetch instead of cancelling and repeating the same lookup.
 - Cancelling a search also stops pending result-prefetch jobs.
+
+
+## Version 1.9.0 — Expanded YouTube extraction
+
+- Add direct InnerTube search as the first fast-search path, returning up to 20 visible video results.
+- Add NewPipe Extractor v0.27.1 as a maintained fallback for YouTube search and video metadata extraction.
+- Use NewPipe's YouTube stream extractor for background metadata refresh. Its internal player extraction handles YouTube's `youtubei/v1/player` flow and the player JavaScript deobfuscation pipeline.
+- Include Rhino for the JavaScript player runtime and the required Java NIO core-library desugaring for Android versions below API 33.
+- Cache descriptive video metadata briefly. Do not cache or hand off expiring media URLs.
+- Keep yt-dlp as the only component that resolves and executes downloads. The existing quality-choice implementation and download execution code are intentionally unchanged.
+- Retain the existing two-download concurrency limit and yt-dlp's four concurrent fragments where the source supports them.
+
+## Extraction architecture
+
+1. Direct InnerTube search provides the first result set.
+2. NewPipe's `YoutubeSearchExtractor` is the second search path.
+3. Existing yt-dlp search remains the final compatibility fallback.
+4. On a selected video, NewPipe's `YoutubeStreamExtractor` refreshes descriptive metadata in the background. The JavaScript extractor/player manager and Rhino are used internally by NewPipe.
+5. yt-dlp independently re-resolves the source URL and formats when a download begins or resumes. NewPipe stream URLs are never reused as download URLs.
+
+## Third-party licensing
+
+NewPipe Extractor v0.27.1 is distributed under **GPL-3.0-or-later**. Review the license obligations for the complete application before distributing APKs; merely adding a third-party notice does not replace those obligations. See the [NewPipe Extractor source and license](https://github.com/TeamNewPipe/NewPipeExtractor).
