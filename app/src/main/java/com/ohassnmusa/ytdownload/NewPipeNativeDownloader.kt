@@ -45,6 +45,18 @@ internal object NewPipeNativeDownloader {
             return output
         }
 
+        val audioOnlyId = formatSelector.takeIf { it.startsWith("a:") }?.removePrefix("a:")
+        if (audioOnlyId != null) {
+            val stream = info.audioStreams.firstOrNull {
+                it.itag.toString() == audioOnlyId || it.id == audioOnlyId
+            } ?: throw IllegalStateException("Selected audio stream is no longer available")
+            val suffix = stream.format?.suffix?.takeIf { it.matches(Regex("[A-Za-z0-9]{2,5}")) } ?: "m4a"
+            val output = File(folder, outputBase.name + "." + suffix)
+            downloadUrl(stream.content, output, shouldStop) { pct, eta, line -> onProgress(pct, eta, line) }
+            onProgress(100f, 0L, "NewPipe • complete")
+            return output
+        }
+
         val parts = formatSelector.split("+")
         require(parts.size == 2 && parts[0].startsWith("v:") && parts[1].startsWith("a:")) {
             "Unsupported NewPipe format selection"
