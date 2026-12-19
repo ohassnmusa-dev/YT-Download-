@@ -63,6 +63,32 @@ internal object NewPipeNativeDownloader {
         }
     }
 
+    private fun formatTransferBytes(bytes: Long): String {
+        if (bytes < 1024L) return bytes.toString() + " B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format(java.util.Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format(java.util.Locale.US, "%.1f MB", mb)
+        return String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+    }
+
+    private fun transferSpeed(bytes: Long, startedAtNanos: Long, initialBytes: Long): Long {
+        val seconds = ((System.nanoTime() - startedAtNanos).coerceAtLeast(1L)) / 1_000_000_000.0
+        return ((bytes - initialBytes).coerceAtLeast(0L) / seconds).toLong()
+    }
+
+    private fun transferEta(total: Long, received: Long, speed: Long): Long {
+        if (total <= 0L || speed <= 0L || received >= total) return 0L
+        return ((total - received).toDouble() / speed.toDouble()).toLong().coerceAtLeast(1L)
+    }
+
+    private fun transferLine(received: Long, total: Long, speed: Long, threads: Int): String {
+        val totalLabel = if (total > 0L) formatTransferBytes(total) else "unknown total"
+        val speedLabel = if (speed > 0L) formatTransferBytes(speed) + "/s" else "calculating speed"
+        return formatTransferBytes(received) + " / " + totalLabel + " • " + speedLabel +
+            if (threads > 1) " • " + threads + " threads" else ""
+    }
+
     fun download(
         videoUrl: String,
         formatSelector: String,
@@ -200,7 +226,11 @@ internal object NewPipeNativeDownloader {
                 val range = response.header("Content-Range").orEmpty()
                 totalBytes = range.substringAfterLast('/', "").toLongOrNull() ?: -1L
                 supportsRanges = totalBytes > 0L
-            } else if (!response.isSuccessful) {
+            } else if (response.isSuccessful) {
+                totalBytes = response.header("Content-Length")?.toLongOrNull()
+                    ?: response.body?.contentLength()
+                    ?: -1L
+            } else {
                 throw IllegalStateException("NewPipe HTTP ${response.code}")
             }
         }
@@ -231,6 +261,7 @@ internal object NewPipeNativeDownloader {
                 val received = AtomicLong(initialBytes)
                 val progressLock = Any()
                 var lastProgress = 0f
+                val transferStartedAt = System.nanoTime()
                 val executor = Executors.newFixedThreadPool(chunks.size)
                 val completion = ExecutorCompletionService<Unit>(executor)
                 try {
@@ -276,7 +307,9 @@ internal object NewPipeNativeDownloader {
                                                     val pct = (now.toDouble() * 100.0 / totalBytes).toFloat().coerceIn(0f, 99.5f)
                                                     if (pct > lastProgress) {
                                                         lastProgress = pct
-                                                        onProgress(pct, 0L, "${now / 1024} KB • 4 threads")
+                                                        val speed = transferSpeed(now, transferStartedAt, initialBytes)
+                                                        val eta = transferEta(totalBytes, now, speed)
+                                                        onProgress(pct, eta, transferLine(now, totalBytes, speed, 4))
                                                     }
                                                 }
                                             }
@@ -339,8 +372,14 @@ internal object NewPipeNativeDownloader {
             if (resumeAt > 0L && !append) partial.delete()
             val initial = if (append) resumeAt else 0L
             val length = response.body?.contentLength()?.coerceAtLeast(0L) ?: 0L
-            val total = if (append && length > 0L) initial + length else length
+            val responseRangeTotal = response.header("Content-Range")
+                ?.substringAfterLast('/', "")
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+            val total = responseRangeTotal ?: totalBytes.takeIf { it > 0L }
+                ?: if (length > 0L) initial + length else 0L
             var received = initial
+            val transferStartedAt = System.nanoTime()
             val input = response.body?.byteStream()
                 ?: throw IllegalStateException("Empty media response")
             input.buffered().use { source ->
@@ -352,11 +391,15 @@ internal object NewPipeNativeDownloader {
                         if (count < 0) break
                         sink.write(buffer, 0, count)
                         received += count
-                        if (total > 0L) onProgress(
-                            (received.toDouble() * 100.0 / total).toFloat().coerceIn(0f, 99.5f),
-                            0L,
-                            "${received / 1024} KB"
-                        )
+                        if (total > 0L) {
+                            val pct = (received.toDouble() * 100.0 / total).toFloat().coerceIn(0f, 99.5f)
+                            val speed = transferSpeed(received, transferStartedAt, initial)
+                            val eta = transferEta(total, received, speed)
+                            onProgress(pct, eta, transferLine(received, total, speed, 1))
+                        } else {
+                            val speed = transferSpeed(received, transferStartedAt, initial)
+                            onProgress(0f, 0L, transferLine(received, 0L, speed, 1))
+                        }
                     }
                     sink.flush()
                 }
