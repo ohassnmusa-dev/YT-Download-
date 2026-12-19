@@ -7,16 +7,14 @@ plugins {
 android {
     namespace = "com.ohassnmusa.ytdownload"
     compileSdk = 35
-
     defaultConfig {
-        applicationId = "com.ohassnmusa.ytdownload"
+        applicationId = "com.ohassnmusa.ytdownload.test"
         minSdk = 24
         targetSdk = 35
         versionCode = 13
         versionName = "1.9.0"
         ndk { abiFilters += "arm64-v8a" }
     }
-
     signingConfigs {
         create("release") {
             storeFile = file(System.getenv("YT_RELEASE_STORE_FILE") ?: "release-key.keystore")
@@ -25,18 +23,13 @@ android {
             keyPassword = System.getenv("YT_RELEASE_STORE_PASSWORD") ?: ""
         }
     }
-
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -44,9 +37,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    packaging {
-        jniLibs { useLegacyPackaging = true }
-    }
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 dependencies {
