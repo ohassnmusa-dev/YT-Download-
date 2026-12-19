@@ -133,6 +133,8 @@ internal object NewPipeExtractorEngine {
 
     @Volatile
     private var initialized = false
+    @Volatile
+    private var httpDownloader: NewPipeHttpDownloader? = null
 
     internal fun takeCachedStreamInfo(videoUrl: String): StreamInfo? {
         val cached = streamInfoCache[videoUrl] ?: return null
@@ -147,8 +149,15 @@ internal object NewPipeExtractorEngine {
     @Synchronized
     fun initialize() {
         if (initialized) return
-        NewPipe.init(NewPipeHttpDownloader())
+        val downloader = NewPipeHttpDownloader()
+        httpDownloader = downloader
+        NewPipe.init(downloader)
         initialized = true
+    }
+
+    internal fun setYouTubeCookies(cookieHeader: String) {
+        initialize()
+        httpDownloader?.setYouTubeCookies(cookieHeader)
     }
 
     fun search(query: String, limit: Int = 20): List<NewPipeSearchItem> {
