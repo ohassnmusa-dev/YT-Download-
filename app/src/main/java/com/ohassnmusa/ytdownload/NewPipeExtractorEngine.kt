@@ -176,6 +176,10 @@ internal object VideoResInfoCache {
         records[info.url] = info
     }
 
+    fun remove(url: String) {
+        records.remove(url)
+    }
+
     fun clearExpired() {
         val now = System.currentTimeMillis()
         records.entries.removeIf { now - it.value.fetchedAtMillis > CACHE_TTL_MILLIS }
@@ -200,16 +204,6 @@ internal object YoutubeLinkRefresher {
     }
 
     fun invalidate(videoUrl: String) {
-        // No persisted media URL is retained; removing this entry forces fresh extraction.
-        VideoResInfoCache.put(
-            VideoResCacheInfo(
-                url = videoUrl,
-                title = "",
-                uploader = "",
-                thumbnailUrl = null,
-                durationSeconds = 0,
-                fetchedAtMillis = 0L
-            )
-        )
+        VideoResInfoCache.remove(videoUrl)
     }
 }
