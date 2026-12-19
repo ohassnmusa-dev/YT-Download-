@@ -1507,8 +1507,9 @@ private fun friendlyError(error: Throwable): String {
         .lineSequence().firstOrNull().orEmpty()
     val normalized = raw.lowercase(Locale.ROOT)
     return when {
-        normalized.contains("login_required") && normalized.contains("confirm your age") ->
-            "هذا الفيديو مقيّد بالعمر. يحاول محرك NewPipe مسار التضمين المتاح دون حساب، لكن بعض الفيديوهات لا تعمل إلا بحساب YouTube موثّق بالعمر."
+        normalized.contains("age-restricted") || normalized.contains("age restricted") ||
+            normalized.contains("confirm your age") || normalized.contains("inappropriate for some users") ->
+            "هذا الفيديو مقيّد بالعمر. سيحاول التطبيق مشغّل التضمين المسموح دون حساب، لكن إذا طلبت YouTube توثيق العمر فلن يمكن تنزيله دون حساب موثّق."
         normalized.contains("login_required") && (normalized.contains("not a bot") || normalized.contains("confirm that you're not a bot")) ->
             "رفض YouTube الطلب مؤقتاً وطلب تأكيد أنك لست روبوتاً. جرّب لاحقاً أو بدّل الشبكة."
         normalized.contains("login_required") ->
