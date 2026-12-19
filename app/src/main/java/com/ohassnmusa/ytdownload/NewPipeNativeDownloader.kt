@@ -11,8 +11,9 @@ import org.schabi.newpipe.extractor.stream.AudioStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import java.nio.ByteBuffer
 
 /**
@@ -20,6 +21,16 @@ import java.nio.ByteBuffer
  * Supports progressive muxed streams and separate MP4 video + M4A/AAC audio streams.
  */
 internal object NewPipeNativeDownloader {
+    private val mediaClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(18, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
     fun download(
         videoUrl: String,
         formatSelector: String,
@@ -140,30 +151,27 @@ internal object NewPipeNativeDownloader {
         val partial = if (output.name.endsWith(".part")) output else File(output.absolutePath + ".part")
         if (output.isFile && output.length() > 0L) return
         val resumeAt = partial.takeIf { it.isFile }?.length() ?: 0L
-        val connection = (URL(mediaUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 18_000
-            readTimeout = 45_000
-            instanceFollowRedirects = true
-            useCaches = false
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
-            if (resumeAt > 0L) setRequestProperty("Range", "bytes=$resumeAt-")
-        }
-        try {
-            connection.connect()
-            val status = connection.responseCode
+        val requestBuilder = Request.Builder()
+            .url(mediaUrl)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
+        if (resumeAt > 0L) requestBuilder.header("Range", "bytes=$resumeAt-")
+        mediaClient.newCall(requestBuilder.build()).execute().use { response ->
+            val status = response.code
             if (status !in 200..299) throw IllegalStateException("NewPipe HTTP $status")
-            val append = resumeAt > 0L && status == HttpURLConnection.HTTP_PARTIAL
+            val append = resumeAt > 0L && status == 206
             if (resumeAt > 0L && !append) partial.delete()
             val initial = if (append) resumeAt else 0L
-            val length = connection.contentLengthLong.coerceAtLeast(0L)
+            val length = response.body?.contentLength()?.coerceAtLeast(0L) ?: 0L
             val total = if (append && length > 0L) initial + length else length
             var received = initial
-            connection.inputStream.buffered().use { input ->
+            val input = response.body?.byteStream()
+                ?: throw IllegalStateException("Empty media response")
+            input.buffered().use { source ->
                 FileOutputStream(partial, append).buffered().use { sink ->
                     val buffer = ByteArray(256 * 1024)
                     while (true) {
                         if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
-                        val count = input.read(buffer)
+                        val count = source.read(buffer)
                         if (count < 0) break
                         sink.write(buffer, 0, count)
                         received += count
@@ -181,8 +189,6 @@ internal object NewPipeNativeDownloader {
                 if (output.exists()) output.delete()
                 if (!partial.renameTo(output)) partial.copyTo(output, overwrite = true).also { partial.delete() }
             }
-        } finally {
-            connection.disconnect()
         }
     }
 
