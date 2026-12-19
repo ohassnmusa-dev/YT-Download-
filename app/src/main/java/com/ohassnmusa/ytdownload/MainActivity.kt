@@ -402,13 +402,17 @@ private fun YTDownloadScreen() {
             withContext(Dispatchers.IO) {
                 YoutubeDL.getInstance().init(context.applicationContext)
                 FFmpeg.getInstance().init(context.applicationContext)
-                NewPipeExtractorEngine.initialize()
+            }
+            // NewPipe is an independent extraction fallback; if it fails to initialise,
+            // the existing yt-dlp engine and download path must remain available.
+            val newPipeReady = withContext(Dispatchers.IO) {
+                runCatching { NewPipeExtractorEngine.initialize() }.isSuccess
             }
             engineReady = true
             engineVersion = withContext(Dispatchers.IO) {
                 YoutubeDL.getInstance().versionName(context.applicationContext) ?: "متاح"
             }
-            status = "محرك التنزيل جاهز. ألصق رابطاً أو ابحث عن فيديو على YouTube."
+            status = if (newPipeReady) "محرك التنزيل وطبقة الاستخراج جاهزان." else "محرك yt-dlp جاهز. طبقة NewPipe غير متاحة حالياً وسيستمر البحث الاحتياطي."
             refreshFiles()        } catch (e: Exception) {
             status = "تعذر تهيئة محرك التنزيل: ${friendlyError(e)}"
             engineVersion = "غير جاهز"
