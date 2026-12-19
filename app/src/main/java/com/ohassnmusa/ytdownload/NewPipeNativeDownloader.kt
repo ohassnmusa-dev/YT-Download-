@@ -29,7 +29,8 @@ internal object NewPipeNativeDownloader {
         onProgress: (Float, Long, String) -> Unit
     ): File {
         NewPipeExtractorEngine.initialize()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        val info = NewPipeExtractorEngine.takeCachedStreamInfo(videoUrl)
+            ?: StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
         val folder = outputBase.parentFile ?: outputBase.absoluteFile.parentFile
         requireNotNull(folder)
         if (!folder.exists() && !folder.mkdirs()) error("Cannot create download folder")
