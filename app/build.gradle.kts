@@ -12,8 +12,8 @@ android {
         applicationId = "com.ohassnmusa.ytdownload"
         minSdk = 24
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.0.2"
+        versionCode = 17
+        versionName = "2.0.3"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -61,6 +61,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.mozilla:rhino:1.8.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
     debugImplementation("androidx.compose.ui:ui-tooling")
