@@ -7,8 +7,7 @@ import java.net.URL
 
 /**
  * Lightweight YouTube search through the public InnerTube WEB client.
- * Returns display metadata only; yt-dlp remains responsible for format
- * inspection and all downloads.
+ * Returns display metadata only; NewPipe Extractor resolves formats and media URLs.
  */
 internal object YouTubeFastSearch {
     internal data class Result(
