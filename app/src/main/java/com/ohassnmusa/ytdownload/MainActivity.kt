@@ -441,10 +441,10 @@ private fun YTDownloadScreen() {
             }
         }
 
-    fun refreshNewPipeMetadata(videoUrl: String) {
+    fun refreshNewPipeMetadata(videoUrl: String, fallback: VideoResCacheInfo? = null) {
         selectedVideoUrl = videoUrl
-        YoutubeLinkRefresher.cached(videoUrl)?.let { refinedVideoMetadata = it }
         if (newPipeRefreshJobs[videoUrl]?.isActive == true) return
+        refinedVideoMetadata = YoutubeLinkRefresher.cached(videoUrl) ?: fallback
         val job = scope.launch {
             val refreshed = runCatching {
                 withContext(Dispatchers.IO) { YoutubeLinkRefresher.refresh(videoUrl) }
@@ -872,8 +872,10 @@ private fun YTDownloadScreen() {
                                     Card(
                                         modifier = Modifier.fillMaxWidth().clickable {
                                             url = result.url
-                                            refinedVideoMetadata = YoutubeLinkRefresher.cached(result.url) ?: VideoResCacheInfo(result.url, result.title, result.uploader, result.thumbnail, result.duration, System.currentTimeMillis())
-                                            refreshNewPipeMetadata(result.url)
+                                            val immediateMetadata = YoutubeLinkRefresher.cached(result.url)
+                                                ?: VideoResCacheInfo(result.url, result.title, result.uploader, result.thumbnail, result.duration, System.currentTimeMillis())
+                                            refinedVideoMetadata = immediateMetadata
+                                            refreshNewPipeMetadata(result.url, immediateMetadata)
                                             val cached = prefetchedVideoInfo[result.url]
                                             if (cached != null) {                                                video = cached.first
                                                 choices = cached.second
