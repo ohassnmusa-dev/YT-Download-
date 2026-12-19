@@ -292,6 +292,36 @@ private fun YTDownloadScreen() {
         }
     }
 
+    fun publishAudioToLibrary(source: File): Uri? {
+        if (android.os.Build.VERSION.SDK_INT < 29) return null
+        val mime = when (source.extension.lowercase(Locale.ROOT)) {
+            "m4a", "mp4" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "mp3" -> "audio/mpeg"
+            "ogg", "opus" -> "audio/ogg"
+            else -> "audio/*"
+        }
+        val values = android.content.ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/YT Download")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        try {
+            context.contentResolver.openOutputStream(uri, "w")?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            } ?: error("تعذر فتح ملف الصوت")
+            val ready = android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            context.contentResolver.update(uri, ready, null, null)
+            source.delete()
+            return uri
+        } catch (e: Exception) {
+            runCatching { context.contentResolver.delete(uri, null, null) }
+            throw e
+        }
+    }
+
     fun refreshFiles() {        val found = mutableListOf<DownloadedFile>()
         downloadFolder().listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file -> val ext = file.extension.lowercase(Locale.ROOT); val kind = if (ext in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")) "audio" else if (ext in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp")) "video" else "file"; found.add(DownloadedFile(file, mediaKind = kind)) }
         val videoPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -540,8 +570,17 @@ private fun YTDownloadScreen() {
                         )
                     }
                     if (task.pauseRequested.get() || task.state == "cancelled") throw java.io.InterruptedIOException("Download paused or cancelled")
-                    val published = runCatching { withContext(Dispatchers.IO) { publishVideoToGallery(output) } }.getOrNull()
-                    task.detail = if (published != null) "اكتمل التنزيل • محفوظ في Movies/YT Download" else "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
+                    val published = runCatching {
+                        withContext(Dispatchers.IO) {
+                            if (task.height == 0) publishAudioToLibrary(output) else publishVideoToGallery(output)
+                        }
+                    }.getOrNull()
+                    task.detail = when {
+                        published != null && task.height == 0 -> "اكتمل تنزيل الصوت • محفوظ في Music/YT Download"
+                        published != null -> "اكتمل التنزيل • محفوظ في Movies/YT Download"
+                        task.height == 0 -> "اكتمل تنزيل الصوت، لكن تعذّر نقله إلى مجلد Music/YT Download"
+                        else -> "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
+                    }
                     task.progress = 100f
                     task.state = "completed"
                     saveCompletedHistory()
