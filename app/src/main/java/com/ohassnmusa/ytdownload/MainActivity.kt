@@ -1347,7 +1347,7 @@ private fun YTDownloadScreen() {
                                 Text(cookieStatus, color = mutedText, fontSize = 12.sp)
                                 OutlinedButton(onClick = { CookieVault.clear(prefs); cookieStatus = tr("تم حذف Cookies", "Cookies deleted") }) { Text(tr("حذف Cookies", "Delete cookies")) }
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("YT Download • Version 1.8.0", color = mutedText, fontSize = 12.sp)
+                                Text("YT Download • Version 1.9.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Button(onClick = {
                                     runCatching {
