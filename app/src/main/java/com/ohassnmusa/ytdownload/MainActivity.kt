@@ -1260,9 +1260,9 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val audioFormats = formats
         .filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && !it.formatId.isNullOrBlank() && it.suffix.lowercase() in setOf("m4a", "mp4") }
         .map { it to estimateFormatSize(it, durationSeconds) }
-    val smallestAudio = audioFormats
-        .filter { it.second.bytes > 0 }
-        .minByOrNull { it.second.bytes }
+    val smallestAudio = audioFormats.minByOrNull {
+        if (it.second.bytes > 0L) it.second.bytes else Long.MAX_VALUE
+    }
 
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
@@ -1277,11 +1277,6 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
                         "${format.formatId}+${smallestAudio.first.formatId}",
                         videoEstimate.bytes + smallestAudio.second.bytes,
                         videoEstimate.approximate || smallestAudio.second.approximate || videoEstimate.bytes == 0L
-                    )
-                    audioFormats.isNotEmpty() -> Triple(
-                        "${format.formatId}+bestaudio",
-                        0L,
-                        true
                     )
                     else -> return@mapNotNull null
                 }
