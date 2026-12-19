@@ -125,8 +125,21 @@ private class NewPipeHttpDownloader : Downloader() {
  * so this app intentionally uses the supported public NewPipe API instead of reflection.
  */
 internal object NewPipeExtractorEngine {
+    private const val STREAM_INFO_CACHE_TTL_MILLIS = 120_000L
+    private val streamInfoCache = ConcurrentHashMap<String, Pair<Long, StreamInfo>>()
+
     @Volatile
     private var initialized = false
+
+    internal fun takeCachedStreamInfo(videoUrl: String): StreamInfo? {
+        val cached = streamInfoCache[videoUrl] ?: return null
+        val age = System.currentTimeMillis() - cached.first
+        if (age !in 0..STREAM_INFO_CACHE_TTL_MILLIS) {
+            streamInfoCache.remove(videoUrl, cached)
+            return null
+        }
+        return cached.second
+    }
 
     @Synchronized
     fun initialize() {
@@ -165,6 +178,7 @@ internal object NewPipeExtractorEngine {
     internal fun extractVideoInfo(videoUrl: String): NativeVideoInfo {
         initialize()
         val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        streamInfoCache[videoUrl] = System.currentTimeMillis() to info
         val duration = info.duration.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val videoFormats = (info.videoStreams + info.videoOnlyStreams).mapNotNull { stream ->
             val id = stream.itag.takeIf { it >= 0 }?.toString() ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
