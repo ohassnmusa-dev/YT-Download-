@@ -701,15 +701,33 @@ private fun YTDownloadScreen() {
                                 task.progress = pct.coerceIn(0f, 100f)
                                 task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130)
                             }
-                            try {
-                                YoutubeDL.getInstance().execute(makeRequest(task.formatSelector, ""), task.id, progressCallback)
-                            } catch (first: Exception) {
-                                val message = first.message.orEmpty()
-                                if (!message.contains("Requested format is not available", ignoreCase = true)) throw first
-                                task.detail = "التنسيق المحدد لم يعد متاحاً؛ نجرب بديلاً للدقة نفسها..."
+                            val nativeOutput = runCatching {
+                                NewPipeNativeDownloader.downloadProgressiveMuxed(
+                                    videoUrl = task.sourceUrl,
+                                    targetHeight = task.height,
+                                    outputBase = File(folder, "$safeTitle-${task.qualityLabel}-newpipe"),
+                                    shouldStop = { task.pauseRequested.get() || task.state == "cancelled" },
+                                    onProgress = progressCallback
+                                )
+                            }.getOrNull()
+                            if (task.pauseRequested.get() || task.state == "cancelled") {
+                                throw java.io.InterruptedIOException("Download paused or cancelled")
+                            }
+                            if (nativeOutput == null) {
+                                task.detail = "المسار المباشر غير متاح لهذه الجودة؛ نستخدم محرك yt-dlp..."
                                 task.progress = 0f
-                                val fallback = "bestvideo[height=${task.height}]+bestaudio/best[height=${task.height}]/best[height<=${task.height}]"
-                                YoutubeDL.getInstance().execute(makeRequest(fallback, "-fallback"), task.id, progressCallback)
+                                try {
+                                    YoutubeDL.getInstance().execute(makeRequest(task.formatSelector, ""), task.id, progressCallback)
+                                } catch (first: Exception) {
+                                    val message = first.message.orEmpty()
+                                    if (!message.contains("Requested format is not available", ignoreCase = true)) throw first
+                                    task.detail = "التنسيق المحدد لم يعد متاحاً؛ نجرب بديلاً للدقة نفسها..."
+                                    task.progress = 0f
+                                    val fallback = "bestvideo[height=${task.height}]+bestaudio/best[height=${task.height}]/best[height<=${task.height}]"
+                                    YoutubeDL.getInstance().execute(makeRequest(fallback, "-fallback"), task.id, progressCallback)
+                                }
+                            } else {
+                                completedOutput = nativeOutput
                             }
                         } finally { cf?.delete() }
                         completedOutput = folder.listFiles()
