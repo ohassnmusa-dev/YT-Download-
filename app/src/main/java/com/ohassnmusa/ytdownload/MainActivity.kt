@@ -230,15 +230,6 @@ private fun YTDownloadScreen() {
             ?.forEach { runCatching { it.delete() } }
     }
 
-    fun deleteTask(task: DownloadTask) {
-        if (task.state == "running" || task.state == "pausing" || task.state == "cancelling") return
-        cleanupTaskOutput(task)
-        task.outputUri = null
-        downloadTasks.remove(task)
-        saveCompletedHistory()
-        refreshFiles()
-    }
-
     fun saveCompletedHistory() {
         // Persist every task so paused/queued downloads survive process death and device restarts.
         val history = JSONArray()
@@ -392,6 +383,15 @@ private fun YTDownloadScreen() {
             }
         }
         files = found.distinctBy { it.uri.toString() }.sortedByDescending { it.file.lastModified() }
+    }
+
+    fun deleteTask(task: DownloadTask) {
+        if (task.state == "running" || task.state == "pausing" || task.state == "cancelling") return
+        cleanupTaskOutput(task)
+        task.outputUri = null
+        downloadTasks.remove(task)
+        saveCompletedHistory()
+        refreshFiles()
     }
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshFiles() }
