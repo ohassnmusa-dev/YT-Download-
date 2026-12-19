@@ -647,11 +647,13 @@ private fun YTDownloadScreen() {
                     }.getOrNull()
                     task.outputUri = published?.toString() ?: output.absolutePath
                     if (task.cancelRequested.get()) throw java.io.InterruptedIOException("Download cancelled")
+                    val finalSize = output.length().takeIf { it > 0L }?.let { formatSize(it) } ?: "الحجم النهائي غير معروف"
+                    val finalTime = formatElapsed(task.elapsedSeconds)
                     task.detail = when {
-                        published != null && task.height == 0 -> "اكتمل تنزيل الصوت • محفوظ في Music/YT Download"
-                        published != null -> "اكتمل التنزيل • محفوظ في Movies/YT Download"
-                        task.height == 0 -> "اكتمل تنزيل الصوت، لكن تعذّر نقله إلى مجلد Music/YT Download"
-                        else -> "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
+                        published != null && task.height == 0 -> "اكتمل تنزيل الصوت • $finalSize • $finalTime • Music/YT Download"
+                        published != null -> "اكتمل التنزيل • $finalSize • $finalTime • Movies/YT Download"
+                        task.height == 0 -> "اكتمل تنزيل الصوت • $finalSize • $finalTime، لكن تعذّر نقله إلى Music/YT Download"
+                        else -> "اكتمل التنزيل • $finalSize • $finalTime، لكن تعذّر نقله إلى Movies/YT Download"
                     }
                     task.progress = 100f
                     task.state = "completed"
@@ -1411,7 +1413,7 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
             .filter {
                 it.height == height && it.vcodec != null && it.vcodec != "none" &&
                     it.formatId.isNotBlank() &&
-                    (it.suffix.lowercase() in setOf("mp4", "m4v", "webm"))
+                    (it.suffix.lowercase() in setOf("mp4", "m4v") || (it.suffix.lowercase() == "webm" && it.acodec != null && it.acodec != "none"))
             }
             .mapNotNull { format ->
                 val videoEstimate = estimateFormatSize(format, durationSeconds)
@@ -1506,7 +1508,7 @@ private fun friendlyError(error: Throwable): String {
     val normalized = raw.lowercase(Locale.ROOT)
     return when {
         normalized.contains("login_required") && normalized.contains("confirm your age") ->
-            "هذا الفيديو مقيّد بالعمر ويتطلب حساب YouTube موثّقاً بالعمر. محرك NewPipe الحالي لا يدعم تسجيل الدخول، لذلك لا يمكن تنزيله حالياً."
+            "هذا الفيديو مقيّد بالعمر. يحاول محرك NewPipe مسار التضمين المتاح دون حساب، لكن بعض الفيديوهات لا تعمل إلا بحساب YouTube موثّق بالعمر."
         normalized.contains("login_required") && (normalized.contains("not a bot") || normalized.contains("confirm that you're not a bot")) ->
             "رفض YouTube الطلب مؤقتاً وطلب تأكيد أنك لست روبوتاً. جرّب لاحقاً أو بدّل الشبكة."
         normalized.contains("login_required") ->
