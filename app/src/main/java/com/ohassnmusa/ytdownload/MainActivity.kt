@@ -127,7 +127,9 @@ private class DownloadTask(
     var state by mutableStateOf("queued")
     var progress by mutableFloatStateOf(0f)
     var detail by mutableStateOf("في قائمة الانتظار")
+    var outputUri by mutableStateOf<String?>(null)
     val pauseRequested = AtomicBoolean(false)
+    val cancelRequested = AtomicBoolean(false)
 }
 
 class MainActivity : ComponentActivity() {
@@ -206,6 +208,37 @@ private fun YTDownloadScreen() {
         "YT Download"
     )
 
+    fun taskOutputBaseName(task: DownloadTask): String {
+        val safeTitle = task.title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(120)
+        val safeQuality = task.qualityLabel.replace(' ', '_').replace('•', '-')
+        return "\${safeTitle}-\${safeQuality}-\${task.id.takeLast(8)}"
+    }
+
+    fun cleanupTaskOutput(task: DownloadTask) {
+        task.outputUri?.let { reference ->
+            runCatching {
+                if (reference.startsWith("content://")) {
+                    context.contentResolver.delete(Uri.parse(reference), null, null)
+                } else {
+                    File(reference).delete()
+                }
+            }
+        }
+        val prefix = taskOutputBaseName(task)
+        downloadFolder().listFiles()
+            ?.filter { it.name == prefix || it.name.startsWith("$prefix.") }
+            ?.forEach { runCatching { it.delete() } }
+    }
+
+    fun deleteTask(task: DownloadTask) {
+        if (task.state == "running" || task.state == "pausing" || task.state == "cancelling") return
+        cleanupTaskOutput(task)
+        task.outputUri = null
+        downloadTasks.remove(task)
+        saveCompletedHistory()
+        refreshFiles()
+    }
+
     fun saveCompletedHistory() {
         // Persist every task so paused/queued downloads survive process death and device restarts.
         val history = JSONArray()
@@ -222,6 +255,7 @@ private fun YTDownloadScreen() {
                 put("detail", task.detail)
                 put("state", task.state)
                 put("progress", task.progress.toDouble())
+                put("outputUri", task.outputUri ?: "")
             })
         }
         prefs.edit().putString("download_tasks_history", history.toString()).apply()
@@ -245,9 +279,11 @@ private fun YTDownloadScreen() {
                 task.state = when (savedState) {
                     "completed" -> "completed"
                     "failed" -> "failed"
-                    "cancelled" -> "cancelled"
+                    "cancelled", "cancelling" -> "cancelled"
                     else -> "paused"
                 }
+                task.outputUri = item.optString("outputUri").takeIf { it.isNotBlank() }
+                task.cancelRequested.set(task.state == "cancelled")
                 task.progress = if (task.state == "completed") 100f else item.optDouble("progress", 0.0).toFloat().coerceIn(0f, 99f)
                 task.detail = when (task.state) {
                     "completed" -> item.optString("detail", "اكتمل التنزيل")
@@ -543,11 +579,18 @@ private fun YTDownloadScreen() {
     }
 
     fun launchTask(task: DownloadTask) {
-        if (task.state == "completed" || task.state == "cancelled" || downloadJobs[task.id]?.isActive == true) return
+        if (task.state == "completed" || task.state == "cancelled" || task.state == "cancelling" || downloadJobs[task.id]?.isActive == true) return
         task.pauseRequested.set(false)
+        task.cancelRequested.set(false)
         downloadJobs[task.id] = scope.launch {
             downloadSemaphore.withPermit {
-                if (task.pauseRequested.get() || task.state == "cancelled") return@withPermit
+                if (task.cancelRequested.get()) {
+                    task.state = "cancelled"
+                    task.detail = "تم إلغاء التنزيل"
+                    saveCompletedHistory()
+                    return@withPermit
+                }
+                if (task.pauseRequested.get()) return@withPermit
                 task.state = "running"
                 task.detail = "جارٍ التنزيل عبر NewPipe..."
                 saveCompletedHistory()
@@ -555,26 +598,28 @@ private fun YTDownloadScreen() {
                     val output = withContext(Dispatchers.IO) {
                         val folder = downloadFolder()
                         if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
-                        val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
-                        val safeQuality = task.qualityLabel.replace(' ', '_').replace('•', '-')
                         NewPipeNativeDownloader.download(
                             videoUrl = task.sourceUrl,
                             formatSelector = task.formatSelector,
                             targetHeight = task.height,
-                            outputBase = File(folder, "${safeTitle}-${safeQuality}"),
-                            shouldStop = { task.pauseRequested.get() || task.state == "cancelled" },
+                            outputBase = File(folder, taskOutputBaseName(task)),
+                            shouldStop = { task.pauseRequested.get() || task.cancelRequested.get() },
                             onProgress = { pct, eta, line ->
                                 task.progress = pct.coerceIn(0f, 100f)
-                                task.detail = if (eta > 0) "${line} • ${eta}s" else line.take(130)
+                                task.detail = if (eta > 0) "\${line} • \${eta}s" else line.take(130)
                             }
                         )
                     }
-                    if (task.pauseRequested.get() || task.state == "cancelled") throw java.io.InterruptedIOException("Download paused or cancelled")
+                    if (task.cancelRequested.get() || task.pauseRequested.get()) {
+                        throw java.io.InterruptedIOException("Download paused or cancelled")
+                    }
                     val published = runCatching {
                         withContext(Dispatchers.IO) {
                             if (task.height == 0) publishAudioToLibrary(output) else publishVideoToGallery(output)
                         }
                     }.getOrNull()
+                    task.outputUri = published?.toString() ?: output.absolutePath
+                    if (task.cancelRequested.get()) throw java.io.InterruptedIOException("Download cancelled")
                     task.detail = when {
                         published != null && task.height == 0 -> "اكتمل تنزيل الصوت • محفوظ في Music/YT Download"
                         published != null -> "اكتمل التنزيل • محفوظ في Movies/YT Download"
@@ -586,14 +631,20 @@ private fun YTDownloadScreen() {
                     saveCompletedHistory()
                     refreshFiles()
                 } catch (e: Exception) {
-                    if (task.pauseRequested.get()) {
+                    if (task.cancelRequested.get()) {
+                        withContext(Dispatchers.IO) { cleanupTaskOutput(task) }
+                        task.outputUri = null
+                        task.state = "cancelled"
+                        task.detail = "تم إلغاء التنزيل وحذف الملف الجزئي"
+                    } else if (task.pauseRequested.get()) {
                         task.state = "paused"
                         task.detail = "متوقف مؤقتاً — يمكن الاستمرار"
-                    } else if (task.state != "cancelled") {
+                    } else {
                         task.state = "failed"
                         task.detail = friendlyError(e)
                     }
                     saveCompletedHistory()
+                    refreshFiles()
                 }
             }
         }
@@ -624,9 +675,11 @@ private fun YTDownloadScreen() {
     }
 
     fun cancelTask(task: DownloadTask) {
+        if (task.state != "running" && task.state != "queued" && task.state != "paused" && task.state != "failed") return
         task.pauseRequested.set(false)
-        task.state = "cancelled"
-        task.detail = "تم إلغاء التنزيل"
+        task.cancelRequested.set(true)
+        task.state = "cancelling"
+        task.detail = "جارٍ الإلغاء وحذف الملف الجزئي..."
         saveCompletedHistory()
     }
     fun cancelDownload() {
@@ -872,14 +925,16 @@ private fun YTDownloadScreen() {
                                                 Column(Modifier.weight(1f)) {
                                                     Text(task.title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2)
                                                     Text(task.qualityLabel + " • " + formatSize(task.estimatedBytes), color = mutedText, fontSize = 11.sp)
-                                                    Text(when(task.state) { "queued" -> tr("في الانتظار", "Queued"); "running" -> tr("قيد التحميل", "Downloading"); "pausing" -> tr("جارٍ الإيقاف", "Pausing"); "paused" -> tr("متوقف مؤقتاً", "Paused"); "completed" -> tr("مكتمل", "Completed"); "cancelled" -> tr("ملغي", "Cancelled"); else -> tr("فشل", "Failed") }, color = when(task.state) { "completed" -> accent; "failed" -> Color(0xFFFF7777); else -> mutedText }, fontSize = 11.sp)
+                                                    Text(when(task.state) { "queued" -> tr("في الانتظار", "Queued"); "running" -> tr("قيد التحميل", "Downloading"); "pausing" -> tr("جارٍ الإيقاف", "Pausing"); "paused" -> tr("متوقف مؤقتاً", "Paused"); "completed" -> tr("مكتمل", "Completed"); "cancelling" -> tr("جارٍ الإلغاء", "Cancelling"); "cancelled" -> tr("ملغي", "Cancelled"); else -> tr("فشل", "Failed") }, color = when(task.state) { "completed" -> accent; "failed" -> Color(0xFFFF7777); else -> mutedText }, fontSize = 11.sp)
                                                 }                                            }
                                             LinearProgressIndicator(progress = { task.progress / 100f }, modifier = Modifier.fillMaxWidth(), color = accent)
                                             Text("${task.progress.toInt()}% • ${task.detail}", color = mutedText, fontSize = 10.sp, maxLines = 2)
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 if (task.state == "running") OutlinedButton(onClick = { pauseTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إيقاف مؤقت", "Pause")) }
                                                 else if (task.state == "paused" || task.state == "failed") Button(onClick = { resumeTask(task) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("استمرار", "Resume")) }
-                                                if (task.state != "completed" && task.state != "cancelled") OutlinedButton(onClick = { cancelTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إلغاء", "Cancel")) }
+                                                if (task.state == "queued" || task.state == "running" || task.state == "paused" || task.state == "failed") OutlinedButton(onClick = { cancelTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إلغاء", "Cancel")) }
+                                                if (task.state == "completed") OutlinedButton(onClick = { deleteTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("حذف الفيديو", "Delete file")) }
+                                                if (task.state == "cancelled") TextButton(onClick = { deleteTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إزالة", "Remove")) }
                                             }
                                         }
                                     }
@@ -1293,11 +1348,15 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val formats = info.formats
     val durationSeconds = info.duration.toLong()
 
-    // Prefer audio formats with a measurable size. When YouTube omits size metadata,
-    // Keep valid resolutions visible when a separate AAC audio stream is available.
+    // Keep every audio stream that can be muxed into MP4. Pairing these with each
+    // compatible video stream provides actual High / Moderate / Low alternatives.
     val audioFormats = formats
-        .filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && !it.formatId.isNullOrBlank() && it.suffix.lowercase() in setOf("m4a", "mp4") }
+        .filter {
+            it.vcodec == "none" && it.acodec != null && it.acodec != "none" &&
+                !it.formatId.isNullOrBlank() && it.suffix.lowercase() in setOf("m4a", "mp4")
+        }
         .map { it to estimateFormatSize(it, durationSeconds) }
+        .distinctBy { it.first.formatId }
     val smallestAudio = audioFormats.minByOrNull {
         if (it.second.bytes > 0L) it.second.bytes else Long.MAX_VALUE
     }
@@ -1305,27 +1364,51 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
         val candidates = formats
-            .filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() && (it.suffix.lowercase() in setOf("mp4", "m4v") || (it.acodec != null && it.acodec != "none")) }
-            .mapNotNull { format ->
+            .filter {
+                it.height == height && it.vcodec != null && it.vcodec != "none" &&
+                    !it.formatId.isNullOrBlank() &&
+                    (it.suffix.lowercase() in setOf("mp4", "m4v") || (it.acodec != null && it.acodec != "none"))
+            }
+            .flatMap { format ->
                 val videoEstimate = estimateFormatSize(format, durationSeconds)
                 val hasAudio = format.acodec != null && format.acodec != "none"
-                val selectorAndSize = when {
-                    hasAudio -> Triple(format.formatId!!, videoEstimate.bytes, videoEstimate.approximate || videoEstimate.bytes == 0L)
-                    smallestAudio != null -> Triple(
-                        "${format.formatId}+${smallestAudio.first.formatId}",
-                        videoEstimate.bytes + smallestAudio.second.bytes,
-                        videoEstimate.approximate || smallestAudio.second.approximate || videoEstimate.bytes == 0L
+                val selectorOptions = if (hasAudio) {
+                    listOf(
+                        Triple(
+                            format.formatId!!,
+                            videoEstimate.bytes,
+                            videoEstimate.approximate || videoEstimate.bytes == 0L
+                        )
                     )
-                    else -> return@mapNotNull null
+                } else {
+                    audioFormats.map { (audio, audioEstimate) ->
+                        Triple(
+                            "\${format.formatId}+\${audio.formatId}",
+                            videoEstimate.bytes + audioEstimate.bytes,
+                            videoEstimate.approximate || audioEstimate.approximate ||
+                                videoEstimate.bytes == 0L || audioEstimate.bytes == 0L
+                        )
+                    }
                 }
-                QualityChoice(height, "${height}p", selectorAndSize.first, selectorAndSize.second, selectorAndSize.third)
+                selectorOptions.map { (selector, bytes, approximate) ->
+                    QualityChoice(height, "\${height}p", selector, bytes, approximate)
+                }
             }
             .distinctBy { it.formatSelector }
-            .sortedWith(compareBy<QualityChoice> { if (it.estimatedBytes > 0L) 0 else 1 }.thenBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE })
+            .sortedWith(
+                compareBy<QualityChoice> { if (it.estimatedBytes > 0L) 0 else 1 }
+                    .thenBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE }
+            )
 
         val selected = when {
-            candidates.size <= 3 -> candidates.sortedByDescending { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MIN_VALUE }
-            else -> listOf(candidates.last(), candidates[candidates.size / 2], candidates.first()).distinctBy { it.formatSelector }
+            candidates.size <= 3 -> candidates.sortedByDescending {
+                if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MIN_VALUE
+            }
+            else -> listOf(
+                candidates.last(),
+                candidates[candidates.size / 2],
+                candidates.first()
+            ).distinctBy { it.formatSelector }
         }
 
         selected.forEachIndexed { index, choice ->
@@ -1337,7 +1420,7 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
                 index == 1 -> "Moderate"
                 else -> "Low"
             }
-            result += choice.copy(label = "${height}p • $tier")
+            result += choice.copy(label = "\${height}p • $tier")
         }
     }
     if (smallestAudio != null) {
@@ -1368,8 +1451,20 @@ private fun formatDuration(seconds: Int): String {
     return "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
-private fun friendlyError(error: Throwable): String =
-    (error.message ?: error.javaClass.simpleName).lineSequence().firstOrNull()?.take(220) ?: "خطأ غير معروف"
+private fun friendlyError(error: Throwable): String {
+    val raw = (error.message ?: error.javaClass.simpleName)
+        .lineSequence().firstOrNull().orEmpty()
+    val normalized = raw.lowercase(Locale.ROOT)
+    return when {
+        normalized.contains("login_required") && normalized.contains("confirm your age") ->
+            "هذا الفيديو مقيّد بالعمر ويتطلب حساب YouTube موثّقاً بالعمر. محرك NewPipe الحالي لا يدعم تسجيل الدخول، لذلك لا يمكن تنزيله حالياً."
+        normalized.contains("login_required") && (normalized.contains("not a bot") || normalized.contains("confirm that you're not a bot")) ->
+            "رفض YouTube الطلب مؤقتاً وطلب تأكيد أنك لست روبوتاً. جرّب لاحقاً أو بدّل الشبكة."
+        normalized.contains("login_required") ->
+            "يتطلب هذا الفيديو تسجيل الدخول إلى YouTube أو أنه غير متاح للمشاهدة العامة."
+        else -> raw.take(220).ifBlank { "خطأ غير معروف" }
+    }
+}
 
 @Composable
 private fun AnimatedStripedProgressBar(
