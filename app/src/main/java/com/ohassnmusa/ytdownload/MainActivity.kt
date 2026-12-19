@@ -590,7 +590,6 @@ private fun YTDownloadScreen() {
         task.state = "cancelled"
         task.detail = "تم إلغاء التنزيل"
         saveCompletedHistory()
-        scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
     }
     fun cancelDownload() {
         // Invalidate the request before stopping native processes so late results cannot repaint the screen.
@@ -773,7 +772,7 @@ private fun YTDownloadScreen() {
                                         Text(metadata.title, color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
                                         if (metadata.uploader.isNotBlank()) Text(tr("القناة", "Channel") + ": " + metadata.uploader, color = mutedText, fontSize = 12.sp)
                                         if (metadata.durationSeconds > 0) Text(tr("المدة", "Duration") + ": " + formatDuration(metadata.durationSeconds), color = mutedText, fontSize = 12.sp)
-                                        Text(tr("يتم استكمال بيانات التنسيقات عبر yt-dlp...", "Format details are being completed by yt-dlp..."), color = accent, fontSize = 11.sp)
+                                        Text(tr("يتم تجهيز بيانات التنسيقات عبر NewPipe...", "Format details are being prepared by NewPipe..."), color = accent, fontSize = 11.sp)
                                     }
                                 }
                             }
@@ -1257,7 +1256,7 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val durationSeconds = info.duration.toLong()
 
     // Prefer audio formats with a measurable size. When YouTube omits size metadata,
-    // use yt-dlp's bestaudio selector rather than hiding otherwise valid video resolutions.
+    // Keep valid resolutions visible when a separate AAC audio stream is available.
     val audioFormats = formats
         .filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && !it.formatId.isNullOrBlank() && it.suffix.lowercase() in setOf("m4a", "mp4") }
         .map { it to estimateFormatSize(it, durationSeconds) }
