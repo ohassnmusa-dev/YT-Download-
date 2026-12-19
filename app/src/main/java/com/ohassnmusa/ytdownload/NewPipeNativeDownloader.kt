@@ -14,6 +14,9 @@ import java.io.InterruptedIOException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.Executors
+import java.util.concurrent.Callable
+import java.util.concurrent.atomic.AtomicLong
 import java.nio.ByteBuffer
 
 /**
@@ -150,10 +153,108 @@ internal object NewPipeNativeDownloader {
         require(mediaUrl.startsWith("http")) { "NewPipe returned a non-HTTP stream" }
         val partial = if (output.name.endsWith(".part")) output else File(output.absolutePath + ".part")
         if (output.isFile && output.length() > 0L) return
+
+        // Probe byte-range support before starting parallel transfers. YouTube may return
+        // a normal 200 response for some signed URLs; those always use the safe serial path.
+        val probe = Request.Builder()
+            .url(mediaUrl)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
+            .header("Range", "bytes=0-0")
+            .header("Accept-Encoding", "identity")
+            .build()
+        var totalBytes = -1L
+        var supportsRanges = false
+        mediaClient.newCall(probe).execute().use { response ->
+            if (response.code == 206) {
+                val range = response.header("Content-Range").orEmpty()
+                totalBytes = range.substringAfterLast('/', "").toLongOrNull() ?: -1L
+                supportsRanges = totalBytes > 0L
+            } else if (!response.isSuccessful) {
+                throw IllegalStateException("NewPipe HTTP ${response.code}")
+            }
+        }
+
+        // Four independently ranged requests are used only for sufficiently large files
+        // and only when the server explicitly confirms byte-range support.
+        if (supportsRanges && totalBytes >= 16L * 1024L * 1024L) {
+            val workerCount = 4
+            val chunkSize = (totalBytes + workerCount - 1) / workerCount
+            val chunks = (0 until workerCount).mapNotNull { index ->
+                val from = index * chunkSize
+                if (from >= totalBytes) null else Triple(index, from, minOf(totalBytes - 1L, from + chunkSize - 1L))
+            }
+            val chunkFiles = chunks.map { (index, _, _) -> File(output.parentFile, output.name + ".range" + index) }
+            val received = AtomicLong(0L)
+            val executor = Executors.newFixedThreadPool(chunks.size)
+            try {
+                val tasks = chunks.mapIndexed { position, (_, from, to) ->
+                    Callable {
+                        if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+                        val chunkFile = chunkFiles[position]
+                        chunkFile.delete()
+                        val request = Request.Builder()
+                            .url(mediaUrl)
+                            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
+                            .header("Range", "bytes=$from-$to")
+                            .header("Accept-Encoding", "identity")
+                            .build()
+                        mediaClient.newCall(request).execute().use { response ->
+                            if (response.code != 206) throw IllegalStateException("Range request rejected: HTTP ${response.code}")
+                            val contentRange = response.header("Content-Range").orEmpty()
+                            if (!contentRange.startsWith("bytes $from-$to/")) {
+                                throw IllegalStateException("Invalid Content-Range for chunk")
+                            }
+                            val body = response.body ?: throw IllegalStateException("Empty range response")
+                            body.byteStream().buffered().use { input ->
+                                FileOutputStream(chunkFile).buffered().use { sink ->
+                                    val buffer = ByteArray(256 * 1024)
+                                    while (true) {
+                                        if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+                                        val count = input.read(buffer)
+                                        if (count < 0) break
+                                        sink.write(buffer, 0, count)
+                                        val now = received.addAndGet(count.toLong())
+                                        onProgress((now.toDouble() * 100.0 / totalBytes).toFloat().coerceIn(0f, 99.5f), 0L, "${now / 1024} KB • 4 threads")
+                                    }
+                                }
+                            }
+                        }
+                        val expected = to - from + 1L
+                        if (chunkFile.length() != expected) throw IllegalStateException("Incomplete range chunk")
+                    }
+                }
+                executor.invokeAll(tasks).forEach { it.get() }
+                if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+                val merged = File(output.absolutePath + ".merge")
+                merged.delete()
+                FileOutputStream(merged).buffered().use { sink ->
+                    chunkFiles.forEach { chunk ->
+                        chunk.inputStream().buffered().use { input -> input.copyTo(sink, 256 * 1024) }
+                    }
+                }
+                if (merged.length() != totalBytes) throw IllegalStateException("Merged download size mismatch")
+                if (output.exists()) output.delete()
+                if (!merged.renameTo(output)) merged.copyTo(output, overwrite = true).also { merged.delete() }
+                partial.delete()
+                onProgress(99.5f, 0L, "${totalBytes / 1024} KB • verifying")
+                return
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (_: Exception) {
+                // Signed URLs and CDN nodes can reject parallel ranges intermittently.
+                // Discard incomplete chunks and retry through the serial/resumable path.
+                chunkFiles.forEach { it.delete() }
+            } finally {
+                executor.shutdownNow()
+                chunkFiles.forEach { it.delete() }
+            }
+        }
+
         val resumeAt = partial.takeIf { it.isFile }?.length() ?: 0L
         val requestBuilder = Request.Builder()
             .url(mediaUrl)
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
+            .header("Accept-Encoding", "identity")
         if (resumeAt > 0L) requestBuilder.header("Range", "bytes=$resumeAt-")
         mediaClient.newCall(requestBuilder.build()).execute().use { response ->
             val status = response.code
