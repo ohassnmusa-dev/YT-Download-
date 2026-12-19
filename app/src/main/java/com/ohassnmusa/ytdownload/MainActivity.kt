@@ -457,7 +457,7 @@ private fun YTDownloadScreen() {
                             .getOrDefault(emptyList())
                         if (fastResults.isNotEmpty()) {
                             fastResults.map { item ->
-                                VideoSearchResult(item.title, item.url, item.thumbnail, item.uploader, item.duration)
+                                VideoSearchResult(item.title, item.url, item.thumbnail, item.uploader, item.durationSeconds)
                             }
                         } else {
                             NewPipeExtractorEngine.search(queryOrUrl, 20).map { item ->
