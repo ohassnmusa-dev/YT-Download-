@@ -421,6 +421,27 @@ private fun YTDownloadScreen() {
 
     suspend fun fetchVideoInfo(videoUrl: String, processId: String): Pair<VideoInfo, List<QualityChoice>> =
         withContext(Dispatchers.IO) {
+            // Cache the complete yt-dlp JSON (including its format IDs) rather than NewPipe
+            // stream URLs. This keeps every cached selector native to yt-dlp and reusable
+            // by the unchanged download path, while avoiding a second extraction on repeat visits.
+            val cachePrefix = "yt_dlp_video_info_"
+            val cacheKey = cachePrefix + videoUrl.hashCode().toUInt().toString(16)
+            val now = System.currentTimeMillis()
+            val cachedEnvelope = prefs.getString(cacheKey, null)
+            if (!cachedEnvelope.isNullOrBlank()) {
+                val cached = runCatching { JSONObject(cachedEnvelope) }.getOrNull()
+                val cachedUrl = cached?.optString("url").orEmpty()
+                val cachedAt = cached?.optLong("fetchedAt", 0L) ?: 0L
+                val cachedJson = cached?.optString("json").orEmpty()
+                if (cachedUrl == videoUrl && cachedJson.isNotBlank() &&
+                    now - cachedAt in 0..300_000L) {
+                    val cachedInfo = runCatching {
+                        YoutubeDL.objectMapper.readValue(cachedJson, VideoInfo::class.java)
+                    }.getOrNull()
+                    if (cachedInfo != null) return@withContext cachedInfo to buildSmallestChoices(cachedInfo)
+                }
+            }
+
             val cf = CookieVault.temporaryFile(context, prefs)
             try {
                 val request = YoutubeDLRequest(videoUrl).apply {
@@ -435,6 +456,30 @@ private fun YTDownloadScreen() {
                 }
                 val response = YoutubeDL.getInstance().execute(request, processId)
                 val info = YoutubeDL.objectMapper.readValue(response.out, VideoInfo::class.java)
+                runCatching {
+                    val envelope = JSONObject().apply {
+                        put("url", videoUrl)
+                        put("fetchedAt", System.currentTimeMillis())
+                        put("json", response.out)
+                    }
+                    prefs.edit().putString(cacheKey, envelope.toString()).apply()
+
+                    // Keep the persistent cache bounded and discard expired entries.
+                    val entries = prefs.all.entries
+                        .filter { it.key.startsWith(cachePrefix) }
+                        .mapNotNull { entry ->
+                            val value = entry.value as? String ?: return@mapNotNull null
+                            val item = runCatching { JSONObject(value) }.getOrNull() ?: return@mapNotNull null
+                            Triple(entry.key, item.optLong("fetchedAt", 0L), value.length)
+                        }
+                    val expired = entries.filter { System.currentTimeMillis() - it.second > 300_000L }
+                    val excess = entries.filterNot { it.first == cacheKey || it in expired }
+                        .sortedByDescending { it.second }
+                        .drop(8)
+                    val editor = prefs.edit()
+                    (expired + excess).forEach { editor.remove(it.first) }
+                    editor.apply()
+                }
                 info to buildSmallestChoices(info)
             } finally {
                 cf?.delete()
