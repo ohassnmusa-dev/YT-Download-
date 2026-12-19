@@ -214,6 +214,9 @@ private fun YTDownloadScreen() {
         return "${safeTitle}-${safeQuality}-${task.id.takeLast(8)}"
     }
 
+    fun taskOutputBaseFile(task: DownloadTask): File =
+        File(downloadFolder(), taskOutputBaseName(task))
+
     fun cleanupTaskOutput(task: DownloadTask) {
         task.outputUri?.let { reference ->
             runCatching {
@@ -350,7 +353,15 @@ private fun YTDownloadScreen() {
     }
 
     fun refreshFiles() {        val found = mutableListOf<DownloadedFile>()
-        downloadFolder().listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file -> val ext = file.extension.lowercase(Locale.ROOT); val kind = if (ext in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")) "audio" else if (ext in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp")) "video" else "file"; found.add(DownloadedFile(file, mediaKind = kind)) }
+        downloadFolder().listFiles()?.filter {
+            it.isFile && it.length() > 0L &&
+                !it.name.endsWith(".part") &&
+                !it.name.contains(".range") &&
+                !it.name.endsWith(".merge") &&
+                !it.name.endsWith(".muxing") &&
+                !it.name.contains(".video.") &&
+                !it.name.contains(".audio.")
+        }?.forEach { file -> val ext = file.extension.lowercase(Locale.ROOT); val kind = if (ext in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")) "audio" else if (ext in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp")) "video" else "file"; found.add(DownloadedFile(file, mediaKind = kind)) }
         val videoPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val audioPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val legacyPermission = android.os.Build.VERSION.SDK_INT <= 32 && context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -585,9 +596,12 @@ private fun YTDownloadScreen() {
         downloadJobs[task.id] = scope.launch {
             downloadSemaphore.withPermit {
                 if (task.cancelRequested.get()) {
+                    withContext(Dispatchers.IO) { cleanupTaskOutput(task) }
+                    task.outputUri = null
                     task.state = "cancelled"
-                    task.detail = "تم إلغاء التنزيل"
+                    task.detail = "تم إلغاء التنزيل وحذف الملف الجزئي"
                     saveCompletedHistory()
+                    refreshFiles()
                     return@withPermit
                 }
                 if (task.pauseRequested.get()) return@withPermit
@@ -662,6 +676,7 @@ private fun YTDownloadScreen() {
     fun pauseTask(task: DownloadTask) {
         if (task.state != "running") return
         task.pauseRequested.set(true)
+        NewPipeNativeDownloader.cancel(taskOutputBaseFile(task))
         task.state = "pausing"
         task.detail = "جارٍ إيقاف العملية لحفظ الجزء المنزّل..."
         saveCompletedHistory()
@@ -679,6 +694,7 @@ private fun YTDownloadScreen() {
         val jobIsActive = downloadJobs[task.id]?.isActive == true
         task.pauseRequested.set(false)
         task.cancelRequested.set(true)
+        NewPipeNativeDownloader.cancel(taskOutputBaseFile(task))
         task.state = "cancelling"
         task.detail = "جارٍ الإلغاء وحذف الملف الجزئي..."
         saveCompletedHistory()
