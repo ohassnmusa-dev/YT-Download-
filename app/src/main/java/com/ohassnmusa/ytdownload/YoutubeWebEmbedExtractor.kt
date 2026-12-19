@@ -6,7 +6,7 @@ import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.services.youtube.YoutubeJavaScriptPlayerManager
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.services.youtube.YoutubeStreamHelper
-import org.schabi.newpipe.extractor.utils.JsonWriter
+import com.grack.nanojson.JsonWriter
 import org.schabi.newpipe.extractor.utils.Parser
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
