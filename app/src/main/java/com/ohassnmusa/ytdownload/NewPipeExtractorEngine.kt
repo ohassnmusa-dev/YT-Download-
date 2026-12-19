@@ -138,6 +138,9 @@ internal object NewPipeExtractorEngine {
     @Volatile
     private var applicationContext: Context? = null
 
+    @Volatile
+    private var poTokenProvider: YoutubePoTokenProvider? = null
+
     private val sizeProbeClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(3, TimeUnit.SECONDS)
@@ -165,7 +168,9 @@ internal object NewPipeExtractorEngine {
         val downloader = NewPipeHttpDownloader()
         NewPipe.init(downloader)
         applicationContext?.let { appContext ->
-            YoutubeStreamExtractor.setPoTokenProvider(YoutubePoTokenProvider(appContext))
+            val provider = YoutubePoTokenProvider(appContext)
+            poTokenProvider = provider
+            YoutubeStreamExtractor.setPoTokenProvider(provider)
         }
         initialized = true
     }
@@ -174,6 +179,9 @@ internal object NewPipeExtractorEngine {
      * Probe the size of a YouTube stream without downloading its body.
      * CDN responses normally expose the total in Content-Range for a one-byte request.
      */
+    internal fun webEmbeddedPlayerPoToken(videoId: String) =
+        poTokenProvider?.getWebEmbeddedPlayerPoToken(videoId)
+
     private fun probeContentLength(url: String): Long {
         if (!url.startsWith("https://") && !url.startsWith("http://")) return 0L
         val request = HttpRequest.Builder()
