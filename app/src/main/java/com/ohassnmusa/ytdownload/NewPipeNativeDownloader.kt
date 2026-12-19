@@ -16,7 +16,9 @@ import okhttp3.Request
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.Executors
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.ConcurrentHashMap
 import java.nio.ByteBuffer
 
 /**
@@ -32,6 +34,33 @@ internal object NewPipeNativeDownloader {
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+    }
+
+    private val activeCalls = ConcurrentHashMap<String, MutableSet<okhttp3.Call>>()
+
+    /** Cancels all current media requests belonging to one download task. */
+    fun cancel(outputBase: File) {
+        activeCalls[outputBase.absolutePath]?.toList()?.forEach { call ->
+            runCatching { call.cancel() }
+        }
+    }
+
+    private fun <T> executeTracked(
+        cancellationKey: String,
+        request: Request,
+        block: (okhttp3.Response) -> T
+    ): T {
+        val call = mediaClient.newCall(request)
+        val calls = activeCalls.computeIfAbsent(cancellationKey) {
+            ConcurrentHashMap.newKeySet<okhttp3.Call>()
+        }
+        calls.add(call)
+        return try {
+            call.execute().use { response -> block(response) }
+        } finally {
+            calls.remove(call)
+            if (calls.isEmpty()) activeCalls.remove(cancellationKey, calls)
+        }
     }
 
     fun download(
@@ -92,7 +121,7 @@ internal object NewPipeNativeDownloader {
             } ?: throw IllegalStateException("Selected progressive format is no longer available")
             val suffix = stream.format?.suffix?.takeIf { it.matches(Regex("[A-Za-z0-9]{2,5}")) } ?: "mp4"
             val output = File(folder, outputBase.name + "." + suffix)
-            downloadUrl(stream.content, output, shouldStop) { pct, eta, line -> onProgress(pct, eta, line) }
+            downloadUrl(stream.content, output, shouldStop, outputBase.absolutePath) { pct, eta, line -> onProgress(pct, eta, line) }
             onProgress(100f, 0L, "NewPipe • complete")
             return output
         }
@@ -104,7 +133,7 @@ internal object NewPipeNativeDownloader {
             } ?: throw IllegalStateException("Selected audio stream is no longer available")
             val suffix = stream.format?.suffix?.takeIf { it.matches(Regex("[A-Za-z0-9]{2,5}")) } ?: "m4a"
             val output = File(folder, outputBase.name + "." + suffix)
-            downloadUrl(stream.content, output, shouldStop) { pct, eta, line -> onProgress(pct, eta, line) }
+            downloadUrl(stream.content, output, shouldStop, outputBase.absolutePath) { pct, eta, line -> onProgress(pct, eta, line) }
             onProgress(100f, 0L, "NewPipe • complete")
             return output
         }
@@ -130,10 +159,10 @@ internal object NewPipeNativeDownloader {
         val videoFile = File(folder, outputBase.name + ".video.mp4")
         val audioFile = File(folder, outputBase.name + ".audio.m4a")
         val output = File(folder, outputBase.name + ".mp4")
-        downloadUrl(video.content, videoFile, shouldStop) { pct, eta, line ->
+        downloadUrl(video.content, videoFile, shouldStop, outputBase.absolutePath) { pct, eta, line ->
             onProgress(pct * 0.48f, eta, "Video • $line")
         }
-        downloadUrl(audio.content, audioFile, shouldStop) { pct, eta, line ->
+        downloadUrl(audio.content, audioFile, shouldStop, outputBase.absolutePath) { pct, eta, line ->
             onProgress(48f + pct * 0.48f, eta, "Audio • $line")
         }
         if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
@@ -148,8 +177,10 @@ internal object NewPipeNativeDownloader {
         mediaUrl: String,
         output: File,
         shouldStop: () -> Boolean,
+        cancellationKey: String,
         onProgress: (Float, Long, String) -> Unit
     ) {
+        if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
         require(mediaUrl.startsWith("http")) { "NewPipe returned a non-HTTP stream" }
         val partial = if (output.name.endsWith(".part")) output else File(output.absolutePath + ".part")
         if (output.isFile && output.length() > 0L) return
@@ -164,7 +195,7 @@ internal object NewPipeNativeDownloader {
             .build()
         var totalBytes = -1L
         var supportsRanges = false
-        mediaClient.newCall(probe).execute().use { response ->
+        executeTracked(cancellationKey, probe) { response ->
             if (response.code == 206) {
                 val range = response.header("Content-Range").orEmpty()
                 totalBytes = range.substringAfterLast('/', "").toLongOrNull() ?: -1L
@@ -184,69 +215,114 @@ internal object NewPipeNativeDownloader {
                 if (from >= totalBytes) null else Triple(index, from, minOf(totalBytes - 1L, from + chunkSize - 1L))
             }
             val chunkFiles = chunks.map { (index, _, _) -> File(output.parentFile, output.name + ".range" + index) }
-            val received = AtomicLong(0L)
-            val executor = Executors.newFixedThreadPool(chunks.size)
-            try {
-                val tasks = chunks.mapIndexed { position, (_, from, to) ->
-                    Callable {
-                        if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
-                        val chunkFile = chunkFiles[position]
-                        chunkFile.delete()
-                        val request = Request.Builder()
-                            .url(mediaUrl)
-                            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
-                            .header("Range", "bytes=$from-$to")
-                            .header("Accept-Encoding", "identity")
-                            .build()
-                        mediaClient.newCall(request).execute().use { response ->
-                            if (response.code != 206) throw IllegalStateException("Range request rejected: HTTP ${response.code}")
-                            val contentRange = response.header("Content-Range").orEmpty()
-                            if (!contentRange.startsWith("bytes $from-$to/")) {
-                                throw IllegalStateException("Invalid Content-Range for chunk")
-                            }
-                            val body = response.body ?: throw IllegalStateException("Empty range response")
-                            body.byteStream().buffered().use { input ->
-                                FileOutputStream(chunkFile).buffered().use { sink ->
-                                    val buffer = ByteArray(256 * 1024)
-                                    while (true) {
-                                        if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
-                                        val count = input.read(buffer)
-                                        if (count < 0) break
-                                        sink.write(buffer, 0, count)
-                                        val now = received.addAndGet(count.toLong())
-                                        onProgress((now.toDouble() * 100.0 / totalBytes).toFloat().coerceIn(0f, 99.5f), 0L, "${now / 1024} KB • 4 threads")
+
+            // A serial partial belongs to the older one-connection strategy. Keep it intact
+            // and resume it serially unless there is already saved range progress to resume.
+            val hasRangeProgress = chunkFiles.any { it.isFile && it.length() > 0L }
+            if (!partial.isFile || hasRangeProgress) {
+                var initialBytes = 0L
+                chunkFiles.forEachIndexed { position, chunkFile ->
+                    val (_, from, to) = chunks[position]
+                    val expected = to - from + 1L
+                    if (chunkFile.length() > expected) chunkFile.delete()
+                    initialBytes += chunkFile.length().coerceAtMost(expected)
+                }
+
+                val received = AtomicLong(initialBytes)
+                val progressLock = Any()
+                var lastProgress = 0f
+                val executor = Executors.newFixedThreadPool(chunks.size)
+                val completion = ExecutorCompletionService<Unit>(executor)
+                try {
+                    val tasks = chunks.mapIndexed { position, (_, from, to) ->
+                        Callable {
+                            if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+                            val chunkFile = chunkFiles[position]
+                            val expected = to - from + 1L
+                            val existing = chunkFile.length().coerceAtMost(expected)
+
+                            if (existing < expected) {
+                                val requestFrom = from + existing
+                                val request = Request.Builder()
+                                    .url(mediaUrl)
+                                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
+                                    .header("Range", "bytes=$requestFrom-$to")
+                                    .header("Accept-Encoding", "identity")
+                                    .build()
+
+                                executeTracked(cancellationKey, request) { response ->
+                                    if (response.code != 206) throw IllegalStateException("Range request rejected: HTTP ${response.code}")
+                                    val contentRange = response.header("Content-Range").orEmpty()
+                                    val rangePart = contentRange.removePrefix("bytes ").substringBefore("/")
+                                    val rangeTotal = contentRange.substringAfterLast("/", "").toLongOrNull()
+                                    if (rangePart != "$requestFrom-$to" || rangeTotal != totalBytes) {
+                                        throw IllegalStateException("Invalid Content-Range for chunk")
+                                    }
+
+                                    val body = response.body ?: throw IllegalStateException("Empty range response")
+                                    body.byteStream().buffered().use { input ->
+                                        FileOutputStream(chunkFile, existing > 0L).buffered().use { sink ->
+                                            val buffer = ByteArray(256 * 1024)
+                                            var chunkReceived = existing
+                                            while (true) {
+                                                if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+                                                val count = input.read(buffer)
+                                                if (count < 0) break
+                                                chunkReceived += count.toLong()
+                                                if (chunkReceived > expected) throw IllegalStateException("Range response exceeded expected size")
+                                                sink.write(buffer, 0, count)
+                                                val now = received.addAndGet(count.toLong())
+                                                synchronized(progressLock) {
+                                                    val pct = (now.toDouble() * 100.0 / totalBytes).toFloat().coerceIn(0f, 99.5f)
+                                                    if (pct > lastProgress) {
+                                                        lastProgress = pct
+                                                        onProgress(pct, 0L, "${now / 1024} KB • 4 threads")
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
+
+                            if (chunkFile.length() != expected) throw IllegalStateException("Incomplete range chunk")
                         }
-                        val expected = to - from + 1L
-                        if (chunkFile.length() != expected) throw IllegalStateException("Incomplete range chunk")
                     }
-                }
-                executor.invokeAll(tasks).forEach { it.get() }
-                if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
-                val merged = File(output.absolutePath + ".merge")
-                merged.delete()
-                FileOutputStream(merged).buffered().use { sink ->
-                    chunkFiles.forEach { chunk ->
-                        chunk.inputStream().buffered().use { input -> input.copyTo(sink, 256 * 1024) }
+
+                    tasks.forEach { completion.submit(it) }
+                    repeat(tasks.size) { completion.take().get() }
+                    if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+
+                    val merged = File(output.absolutePath + ".merge")
+                    merged.delete()
+                    FileOutputStream(merged).buffered().use { sink ->
+                        chunkFiles.forEach { chunk ->
+                            chunk.inputStream().buffered().use { input ->
+                                input.copyTo(sink, 256 * 1024)
+                            }
+                        }
                     }
+                    if (merged.length() != totalBytes) throw IllegalStateException("Merged download size mismatch")
+                    if (output.exists()) output.delete()
+                    if (!merged.renameTo(output)) merged.copyTo(output, overwrite = true).also { merged.delete() }
+                    chunkFiles.forEach { it.delete() }
+                    partial.delete()
+                    onProgress(99.5f, 0L, "${totalBytes / 1024} KB • verifying")
+                    return
+                } catch (e: InterruptedIOException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (shouldStop()) {
+                        throw InterruptedIOException("Download paused or cancelled").apply { initCause(e) }
+                    }
+                    // A CDN may reject one of the ranges. Stop the remaining requests,
+                    // discard inconsistent chunks, then use the reliable serial path.
+                    cancel(File(cancellationKey))
+                    chunkFiles.forEach { it.delete() }
+                    File(output.absolutePath + ".merge").delete()
+                } finally {
+                    executor.shutdownNow()
                 }
-                if (merged.length() != totalBytes) throw IllegalStateException("Merged download size mismatch")
-                if (output.exists()) output.delete()
-                if (!merged.renameTo(output)) merged.copyTo(output, overwrite = true).also { merged.delete() }
-                partial.delete()
-                onProgress(99.5f, 0L, "${totalBytes / 1024} KB • verifying")
-                return
-            } catch (e: InterruptedIOException) {
-                throw e
-            } catch (_: Exception) {
-                // Signed URLs and CDN nodes can reject parallel ranges intermittently.
-                // Discard incomplete chunks and retry through the serial/resumable path.
-                chunkFiles.forEach { it.delete() }
-            } finally {
-                executor.shutdownNow()
-                chunkFiles.forEach { it.delete() }
             }
         }
 
@@ -256,7 +332,7 @@ internal object NewPipeNativeDownloader {
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
             .header("Accept-Encoding", "identity")
         if (resumeAt > 0L) requestBuilder.header("Range", "bytes=$resumeAt-")
-        mediaClient.newCall(requestBuilder.build()).execute().use { response ->
+        executeTracked(cancellationKey, requestBuilder.build()) { response ->
             val status = response.code
             if (status !in 200..299) throw IllegalStateException("NewPipe HTTP $status")
             val append = resumeAt > 0L && status == 206
