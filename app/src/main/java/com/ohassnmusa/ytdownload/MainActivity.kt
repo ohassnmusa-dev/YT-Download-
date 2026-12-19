@@ -1180,7 +1180,7 @@ private fun YTDownloadScreen() {
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("YT Download • Version 1.9.0", color = mutedText, fontSize = 12.sp)
+                                Text("YT Download • Version 2.0.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Button(onClick = {
                                     runCatching {
