@@ -12,8 +12,8 @@ android {
         applicationId = "com.ohassnmusa.ytdownload"
         minSdk = 24
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.8.3"
+        versionCode = 13
+        versionName = "1.9.0"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -30,12 +30,17 @@ android {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
@@ -57,6 +62,9 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
+    implementation("org.mozilla:rhino:1.8.1")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
     implementation("com.fasterxml.jackson.core:jackson-databind:2.11.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
