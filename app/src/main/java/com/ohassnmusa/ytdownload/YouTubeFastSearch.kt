@@ -22,12 +22,13 @@ internal object YouTubeFastSearch {
     }
 
     private const val ENDPOINT = "https://www.youtube.com/youtubei/v1/search"
-    private const val CLIENT_VERSION = "2.20241212.01.00"
+    private const val FALLBACK_CLIENT_VERSION = "2.20241212.01.00"
     @Volatile private var cachedApiKey: String? = null
+    @Volatile private var cachedClientVersion: String? = null
 
     fun search(query: String, limit: Int = 20): List<Result> {
         require(query.isNotBlank()) { "Search query is empty" }
-        val apiKey = resolveApiKey()
+        val (apiKey, clientVersion) = resolveApiConfig()
         val connection = (URL("$ENDPOINT?key=$apiKey&prettyPrint=false").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 8_000
@@ -40,7 +41,7 @@ internal object YouTubeFastSearch {
             setRequestProperty("Referer", "https://www.youtube.com/")
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
             setRequestProperty("X-YouTube-Client-Name", "1")
-            setRequestProperty("X-YouTube-Client-Version", CLIENT_VERSION)
+            setRequestProperty("X-YouTube-Client-Version", clientVersion)
         }
 
         try {
@@ -48,7 +49,7 @@ internal object YouTubeFastSearch {
                 put("context", JSONObject().apply {
                     put("client", JSONObject().apply {
                         put("clientName", "WEB")
-                        put("clientVersion", CLIENT_VERSION)
+                        put("clientVersion", clientVersion)
                         put("hl", "en")
                         put("gl", "US")
                     })
@@ -69,8 +70,12 @@ internal object YouTubeFastSearch {
         }
     }
 
-    private fun resolveApiKey(): String {
-        cachedApiKey?.let { return it }
+    private fun resolveApiConfig(): Pair<String, String> {
+        val existingKey = cachedApiKey
+        val existingVersion = cachedClientVersion
+        if (!existingKey.isNullOrBlank() && !existingVersion.isNullOrBlank()) {
+            return existingKey to existingVersion
+        }
         val homepage = (URL("https://www.youtube.com/").openConnection() as HttpURLConnection).apply {
             connectTimeout = 7_000
             readTimeout = 8_000
@@ -86,8 +91,13 @@ internal object YouTubeFastSearch {
             .find(html)?.groupValues?.getOrNull(1)
             ?.takeIf { it.isNotBlank() }
             ?: error("Could not obtain YouTube search API configuration")
+        val clientVersion = Regex("\"INNERTUBE_CLIENT_VERSION\"\\s*:\\s*\"([^\"]+)\"")
+            .find(html)?.groupValues?.getOrNull(1)
+            ?.takeIf { it.isNotBlank() }
+            ?: FALLBACK_CLIENT_VERSION
         cachedApiKey = key
-        return key
+        cachedClientVersion = clientVersion
+        return key to clientVersion
     }
 
     private fun collectVideoRenderers(
