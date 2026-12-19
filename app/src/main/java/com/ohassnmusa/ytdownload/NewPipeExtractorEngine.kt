@@ -260,7 +260,13 @@ internal object NewPipeExtractorEngine {
 
     internal fun extractVideoInfo(videoUrl: String): NativeVideoInfo {
         initialize()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        val info = try {
+            StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        } catch (extractorError: Exception) {
+            // If the Android player path rejects anonymous playback, try YouTube's embedded
+            // player. This only works for videos YouTube permits to be embedded anonymously.
+            return YoutubeWebEmbedExtractor.extractVideoInfo(videoUrl)
+        }
         streamInfoCache[videoUrl] = System.currentTimeMillis() to info
         val duration = info.duration.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
@@ -301,6 +307,9 @@ internal object NewPipeExtractorEngine {
                 suffix = stream.format?.suffix.orEmpty()
             )
         }
+        if (videoFormats.isEmpty() && audioFormats.isEmpty()) {
+            return YoutubeWebEmbedExtractor.extractVideoInfo(videoUrl)
+        }
         return NativeVideoInfo(
             title = info.name.orEmpty().ifBlank { "YouTube video" },
             thumbnail = info.thumbnails.firstOrNull()?.url,
@@ -313,7 +322,18 @@ internal object NewPipeExtractorEngine {
 
     internal fun extractVideoMetadata(videoUrl: String): VideoResCacheInfo {
         initialize()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        val info = runCatching { StreamInfo.getInfo(ServiceList.YouTube, videoUrl) }.getOrNull()
+        if (info == null) {
+            val embedded = YoutubeWebEmbedExtractor.extractVideoInfo(videoUrl)
+            return VideoResCacheInfo(
+                url = videoUrl,
+                title = embedded.title,
+                uploader = embedded.uploader,
+                thumbnailUrl = embedded.thumbnail,
+                durationSeconds = embedded.duration,
+                fetchedAtMillis = System.currentTimeMillis()
+            )
+        }
         return VideoResCacheInfo(
             url = videoUrl,
             title = info.name.orEmpty().ifBlank { "YouTube video" },
