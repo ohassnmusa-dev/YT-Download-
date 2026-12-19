@@ -23,6 +23,7 @@ internal object NewPipeNativeDownloader {
     fun download(
         videoUrl: String,
         formatSelector: String,
+        targetHeight: Int,
         outputBase: File,
         shouldStop: () -> Boolean,
         onProgress: (Float, Long, String) -> Unit
@@ -33,7 +34,43 @@ internal object NewPipeNativeDownloader {
         requireNotNull(folder)
         if (!folder.exists() && !folder.mkdirs()) error("Cannot create download folder")
 
-        val muxedId = formatSelector.takeIf { it.startsWith("m:") }?.removePrefix("m:")
+        // Translate legacy task selectors from previous app versions to current NewPipe stream IDs.
+        val bestAudioId = info.audioStreams
+            .filter { it.format?.suffix?.lowercase() in setOf("m4a", "mp4") }
+            .minByOrNull { it.averageBitrate.takeIf { rate -> rate > 0 } ?: Int.MAX_VALUE }
+            ?.let { it.itag.toString() }
+        val selector = when {
+            formatSelector.startsWith("m:") || formatSelector.startsWith("v:") || formatSelector.startsWith("a:") -> formatSelector
+            Regex("^\\d+\\+\\d+$").matches(formatSelector) -> {
+                val ids = formatSelector.split("+")
+                "v:${ids[0]}+a:${ids[1]}"
+            }
+            Regex("^\\d+\\+bestaudio$").matches(formatSelector) && bestAudioId != null ->
+                "v:${formatSelector.substringBefore("+")}+a:${bestAudioId}"
+            Regex("^\\d+$").matches(formatSelector) -> {
+                val stream = (info.videoStreams + info.videoOnlyStreams).firstOrNull { it.itag.toString() == formatSelector }
+                when {
+                    stream == null -> formatSelector
+                    !stream.isVideoOnly -> "m:${formatSelector}"
+                    bestAudioId != null -> "v:${formatSelector}+a:${bestAudioId}"
+                    else -> formatSelector
+                }
+            }
+            targetHeight > 0 -> {
+                val stream = (info.videoStreams + info.videoOnlyStreams)
+                    .filter { it.height == targetHeight && it.format?.suffix?.lowercase() in setOf("mp4", "m4v", "webm") }
+                    .minByOrNull { it.bitrate.takeIf { rate -> rate > 0 } ?: Int.MAX_VALUE }
+                when {
+                    stream == null -> formatSelector
+                    !stream.isVideoOnly -> "m:${stream.itag}"
+                    bestAudioId != null -> "v:${stream.itag}+a:${bestAudioId}"
+                    else -> formatSelector
+                }
+            }
+            else -> formatSelector
+        }
+
+        val muxedId = selector.takeIf { it.startsWith("m:") }?.removePrefix("m:")
         if (muxedId != null) {
             val stream = info.videoStreams.firstOrNull {
                 !it.isVideoOnly && (it.itag.toString() == muxedId || it.id == muxedId)
@@ -45,7 +82,7 @@ internal object NewPipeNativeDownloader {
             return output
         }
 
-        val audioOnlyId = formatSelector.takeIf { it.startsWith("a:") }?.removePrefix("a:")
+        val audioOnlyId = selector.takeIf { it.startsWith("a:") }?.removePrefix("a:")
         if (audioOnlyId != null) {
             val stream = info.audioStreams.firstOrNull {
                 it.itag.toString() == audioOnlyId || it.id == audioOnlyId
@@ -57,7 +94,7 @@ internal object NewPipeNativeDownloader {
             return output
         }
 
-        val parts = formatSelector.split("+")
+        val parts = selector.split("+")
         require(parts.size == 2 && parts[0].startsWith("v:") && parts[1].startsWith("a:")) {
             "Unsupported NewPipe format selection"
         }
