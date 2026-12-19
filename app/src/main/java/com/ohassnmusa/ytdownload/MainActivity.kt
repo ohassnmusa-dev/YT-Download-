@@ -530,6 +530,7 @@ private fun YTDownloadScreen() {
                         NewPipeNativeDownloader.download(
                             videoUrl = task.sourceUrl,
                             formatSelector = task.formatSelector,
+                            targetHeight = task.height,
                             outputBase = File(folder, "${safeTitle}-${safeQuality}"),
                             shouldStop = { task.pauseRequested.get() || task.state == "cancelled" },
                             onProgress = { pct, eta, line ->
