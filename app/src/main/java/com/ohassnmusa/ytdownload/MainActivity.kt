@@ -211,7 +211,7 @@ private fun YTDownloadScreen() {
     fun taskOutputBaseName(task: DownloadTask): String {
         val safeTitle = task.title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(120)
         val safeQuality = task.qualityLabel.replace(' ', '_').replace('•', '-')
-        return "\${safeTitle}-\${safeQuality}-\${task.id.takeLast(8)}"
+        return "${safeTitle}-${safeQuality}-${task.id.takeLast(8)}"
     }
 
     fun cleanupTaskOutput(task: DownloadTask) {
@@ -606,7 +606,7 @@ private fun YTDownloadScreen() {
                             shouldStop = { task.pauseRequested.get() || task.cancelRequested.get() },
                             onProgress = { pct, eta, line ->
                                 task.progress = pct.coerceIn(0f, 100f)
-                                task.detail = if (eta > 0) "\${line} • \${eta}s" else line.take(130)
+                                task.detail = if (eta > 0) "${line} • ${eta}s" else line.take(130)
                             }
                         )
                     }
@@ -676,11 +676,22 @@ private fun YTDownloadScreen() {
 
     fun cancelTask(task: DownloadTask) {
         if (task.state != "running" && task.state != "queued" && task.state != "paused" && task.state != "failed") return
+        val jobIsActive = downloadJobs[task.id]?.isActive == true
         task.pauseRequested.set(false)
         task.cancelRequested.set(true)
         task.state = "cancelling"
         task.detail = "جارٍ الإلغاء وحذف الملف الجزئي..."
         saveCompletedHistory()
+        if (!jobIsActive) {
+            scope.launch {
+                withContext(Dispatchers.IO) { cleanupTaskOutput(task) }
+                task.outputUri = null
+                task.state = "cancelled"
+                task.detail = "تم إلغاء التنزيل وحذف الملف الجزئي"
+                saveCompletedHistory()
+                refreshFiles()
+            }
+        }
     }
     fun cancelDownload() {
         // Invalidate the request so late extraction results cannot repaint the screen.
@@ -1383,7 +1394,7 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
                 } else {
                     audioFormats.map { (audio, audioEstimate) ->
                         Triple(
-                            "\${format.formatId}+\${audio.formatId}",
+                            "${format.formatId}+${audio.formatId}",
                             videoEstimate.bytes + audioEstimate.bytes,
                             videoEstimate.approximate || audioEstimate.approximate ||
                                 videoEstimate.bytes == 0L || audioEstimate.bytes == 0L
@@ -1391,7 +1402,7 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
                     }
                 }
                 selectorOptions.map { (selector, bytes, approximate) ->
-                    QualityChoice(height, "\${height}p", selector, bytes, approximate)
+                    QualityChoice(height, "${height}p", selector, bytes, approximate)
                 }
             }
             .distinctBy { it.formatSelector }
@@ -1420,7 +1431,7 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
                 index == 1 -> "Moderate"
                 else -> "Low"
             }
-            result += choice.copy(label = "\${height}p • $tier")
+            result += choice.copy(label = "${height}p • $tier")
         }
     }
     if (smallestAudio != null) {
