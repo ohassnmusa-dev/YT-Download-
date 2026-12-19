@@ -24,8 +24,7 @@ internal data class NewPipeSearchItem(
 )
 
 /**
- * Metadata-only cache entry. It deliberately does not hold stream URLs or format choices:
- * yt-dlp continues to resolve the actual download formats and URLs.
+ * Metadata cache entry. Expiring stream URLs are never persisted; stream IDs are resolved again before download.
  */
 internal data class VideoResCacheInfo(
     val url: String,
@@ -34,6 +33,28 @@ internal data class VideoResCacheInfo(
     val thumbnailUrl: String?,
     val durationSeconds: Int,
     val fetchedAtMillis: Long
+)
+
+
+/** App-owned metadata and format models. They intentionally contain no expiring media URLs. */
+internal data class NativeVideoInfo(
+    val title: String,
+    val thumbnail: String?,
+    val uploader: String,
+    val duration: Int,
+    val webpageUrl: String,
+    val formats: List<NativeVideoFormat>
+)
+
+internal data class NativeVideoFormat(
+    val formatId: String,
+    val height: Int,
+    val vcodec: String?,
+    val acodec: String?,
+    val fileSize: Long = 0L,
+    val fileSizeApproximate: Long = 0L,
+    val tbr: Double = 0.0,
+    val abr: Double = 0.0
 )
 
 /**
@@ -140,6 +161,41 @@ internal object NewPipeExtractorEngine {
             .toList()
     }
 
+    internal fun extractVideoInfo(videoUrl: String): NativeVideoInfo {
+        initialize()
+        val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+        val duration = info.duration.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val videoFormats = (info.videoStreams + info.videoOnlyStreams).mapNotNull { stream ->
+            val id = stream.itag.takeIf { it >= 0 }?.toString() ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val muxed = !stream.isVideoOnly
+            NativeVideoFormat(
+                formatId = (if (muxed) "m:" else "v:") + id,
+                height = stream.height.takeIf { it > 0 } ?: Regex("(\\\\d{3,4})p").find(stream.resolution)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0,
+                vcodec = stream.codec ?: "video",
+                acodec = if (muxed) "audio" else "none",
+                tbr = stream.bitrate.coerceAtLeast(0) / 1000.0
+            )
+        }
+        val audioFormats = info.audioStreams.mapNotNull { stream ->
+            val id = stream.itag.takeIf { it >= 0 }?.toString() ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            NativeVideoFormat(
+                formatId = "a:" + id,
+                height = 0,
+                vcodec = "none",
+                acodec = stream.codec ?: "audio",
+                abr = (stream.averageBitrate.takeIf { it > 0 } ?: stream.bitrate).coerceAtLeast(0) / 1000.0
+            )
+        }
+        return NativeVideoInfo(
+            title = info.name.orEmpty().ifBlank { "YouTube video" },
+            thumbnail = info.thumbnails.firstOrNull()?.url,
+            uploader = info.uploaderName.orEmpty(),
+            duration = duration,
+            webpageUrl = videoUrl,
+            formats = videoFormats + audioFormats
+        )
+    }
+
     internal fun extractVideoMetadata(videoUrl: String): VideoResCacheInfo {
         initialize()
         val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
@@ -188,8 +244,7 @@ internal object VideoResInfoCache {
 
 /**
  * Refreshes YouTube metadata through NewPipe's player extractor and caches the result.
- * The app does not pass NewPipe stream URLs to the downloader; yt-dlp always resolves
- * its own current URLs when a download is started or resumed.
+ * The app does not persist media URLs; the downloader resolves current URLs at start/resume.
  */
 internal object YoutubeLinkRefresher {
     fun cached(videoUrl: String): VideoResCacheInfo? =
