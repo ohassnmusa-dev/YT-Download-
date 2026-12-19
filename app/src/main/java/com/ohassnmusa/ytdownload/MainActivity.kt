@@ -443,9 +443,7 @@ private fun YTDownloadScreen() {
         video = null
         choices = emptyList()
         searchResults = emptyList()
-        if (isYoutubeLink) {
-            refreshNewPipeMetadata(queryOrUrl)
-        } else {
+        if (!isYoutubeLink) {
             selectedVideoUrl = null
             refinedVideoMetadata = null
         }
@@ -592,7 +590,7 @@ private fun YTDownloadScreen() {
         saveCompletedHistory()
     }
     fun cancelDownload() {
-        // Invalidate the request before stopping native processes so late results cannot repaint the screen.
+        // Invalidate the request so late extraction results cannot repaint the screen.
         inspectRequestId += 1
         openFormatsAfterInspect = false
         busy = false
