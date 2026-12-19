@@ -171,7 +171,7 @@ internal object NewPipeExtractorEngine {
             val muxed = !stream.isVideoOnly
             NativeVideoFormat(
                 formatId = (if (muxed) "m:" else "v:") + id,
-                height = stream.height.takeIf { it > 0 } ?: Regex("(\\\\d{3,4})p").find(stream.resolution)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0,
+                height = stream.height.coerceAtLeast(0),
                 vcodec = stream.codec ?: "video",
                 acodec = if (muxed) "audio" else "none",
                 tbr = stream.bitrate.coerceAtLeast(0) / 1000.0,
