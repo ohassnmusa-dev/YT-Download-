@@ -10,6 +10,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.net.HttpURLConnection
 import java.net.URL
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -63,55 +64,57 @@ internal data class NativeVideoFormat(
  * enabled, UTF-8 response handling, and the headers supplied by the extractor.
  */
 private class NewPipeHttpDownloader : Downloader() {
+    private val client = okhttp3.OkHttpClient.Builder()
+        .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .build()
+
+    @Volatile
+    private var youtubeCookies: String = ""
+
+    fun setYouTubeCookies(value: String) {
+        youtubeCookies = value.trim()
+    }
+
     override fun execute(request: Request): Response {
-        val connection = (URL(request.url()).openConnection() as HttpURLConnection).apply {
-            requestMethod = request.httpMethod()
-            connectTimeout = 12_000
-            readTimeout = 20_000
-            instanceFollowRedirects = true
-            useCaches = false
-            setRequestProperty(
+        val url = request.url()
+        val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+        val isYouTubeHost = host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
+
+        val body = request.dataToSend()?.toRequestBody(null)
+        val builder = okhttp3.Request.Builder()
+            .url(url)
+            .method(request.httpMethod(), body)
+            .header(
                 "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
             )
-            setRequestProperty("Accept", "*/*")
+
+        if (isYouTubeHost && youtubeCookies.isNotBlank()) {
+            builder.header("Cookie", youtubeCookies)
+        }
+        request.headers().forEach { (name, values) ->
+            builder.removeHeader(name)
+            values.forEach { value -> builder.addHeader(name, value) }
         }
 
-        try {
-            request.headers().forEach { (name, values) ->
-                if (values.isNotEmpty()) {
-                    connection.setRequestProperty(name, values.joinToString(", "))
-                }
-            }
-
-            val body = request.dataToSend()
-            if (body != null && body.isNotEmpty()) {
-                connection.doOutput = true
-                connection.outputStream.use { it.write(body) }
-            }
-
-            val statusCode = connection.responseCode
-            val stream = if (statusCode >= 400) connection.errorStream else connection.inputStream
+        client.newCall(builder.build()).execute().use { response ->
             val responseBody = if (request.httpMethod().equals("HEAD", ignoreCase = true)) {
                 ""
             } else {
-                stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                response.body?.string().orEmpty()
             }
-
-            val responseHeaders = linkedMapOf<String, List<String>>()
-            connection.headerFields.forEach { (name, values) ->
-                if (name != null) responseHeaders[name] = values.orEmpty()
-            }
-
             return Response(
-                statusCode,
-                connection.responseMessage.orEmpty(),
-                responseHeaders,
+                response.code,
+                response.message,
+                response.headers.toMultimap(),
                 responseBody,
-                connection.url.toString()
+                response.request.url.toString()
             )
-        } finally {
-            connection.disconnect()
         }
     }
 }
