@@ -5,11 +5,13 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.CompressionInterceptor
+import okhttp3.Gzip
+import okhttp3.brotli.Brotli
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.ConcurrentHashMap
 
@@ -70,21 +72,12 @@ private class NewPipeHttpDownloader : Downloader() {
         .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .addInterceptor(CompressionInterceptor(Brotli.INSTANCE, Gzip.INSTANCE))
         .build()
-
-    @Volatile
-    private var youtubeCookies: String = ""
-
-    fun setYouTubeCookies(value: String) {
-        youtubeCookies = value.trim()
-    }
 
     override fun execute(request: Request): Response {
         val url = request.url()
         val host = runCatching { java.net.URI(url).host.orEmpty().lowercase() }.getOrDefault("")
-        val isYouTubeHost = host == "youtube.com" || host.endsWith(".youtube.com") ||
-            host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
-
         val body = request.dataToSend()?.toRequestBody(null)
         val builder = okhttp3.Request.Builder()
             .url(url)
@@ -94,15 +87,15 @@ private class NewPipeHttpDownloader : Downloader() {
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
             )
 
-        if (isYouTubeHost && youtubeCookies.isNotBlank()) {
-            builder.header("Cookie", youtubeCookies)
-        }
         request.headers().forEach { (name, values) ->
             builder.removeHeader(name)
             values.forEach { value -> builder.addHeader(name, value) }
         }
 
         client.newCall(builder.build()).execute().use { response ->
+            if (response.code == 429) {
+                throw ReCaptchaException("YouTube requested a reCAPTCHA challenge", url)
+            }
             val responseBody = if (request.httpMethod().equals("HEAD", ignoreCase = true)) {
                 ""
             } else {
@@ -133,8 +126,6 @@ internal object NewPipeExtractorEngine {
 
     @Volatile
     private var initialized = false
-    @Volatile
-    private var httpDownloader: NewPipeHttpDownloader? = null
 
     internal fun takeCachedStreamInfo(videoUrl: String): StreamInfo? {
         val cached = streamInfoCache[videoUrl] ?: return null
@@ -150,14 +141,8 @@ internal object NewPipeExtractorEngine {
     fun initialize() {
         if (initialized) return
         val downloader = NewPipeHttpDownloader()
-        httpDownloader = downloader
         NewPipe.init(downloader)
         initialized = true
-    }
-
-    internal fun setYouTubeCookies(cookieHeader: String) {
-        initialize()
-        httpDownloader?.setYouTubeCookies(cookieHeader)
     }
 
     fun search(query: String, limit: Int = 20): List<NewPipeSearchItem> {
