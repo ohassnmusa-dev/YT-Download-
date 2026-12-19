@@ -1,48 +1,102 @@
 package com.ohassnmusa.ytdownload
 
+import android.media.MediaExtractor
+import android.media.MediaMuxer
+import android.media.MediaCodec
+import android.media.MediaFormat
 import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.VideoStream
+import org.schabi.newpipe.extractor.stream.AudioStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
 
-/** Direct path for progressive muxed streams; yt-dlp remains the DASH/HLS and muxing fallback. */
+/**
+ * NewPipe-backed downloader. Media URLs are always freshly extracted and never persisted.
+ * Supports progressive muxed streams and separate MP4 video + M4A/AAC audio streams.
+ */
 internal object NewPipeNativeDownloader {
-    fun downloadProgressiveMuxed(
+    fun download(
         videoUrl: String,
-        targetHeight: Int,
-        requestedFormatSelector: String,
+        formatSelector: String,
         outputBase: File,
         shouldStop: () -> Boolean,
         onProgress: (Float, Long, String) -> Unit
-    ): File? {
+    ): File {
         NewPipeExtractorEngine.initialize()
         val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-        val stream = info.videoStreams
-            .asSequence()
-            .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && !it.isVideoOnly }
-            .filter { parseHeight(it.resolution) == targetHeight }
-            // Only use NewPipe when it resolves the exact muxed format chosen by the UI.
-            .filter { requestedFormatSelector.matches(Regex("\\d+")) && it.itag.toString() == requestedFormatSelector }
-            .firstOrNull()
-            ?: return null
+        val folder = outputBase.parentFile ?: outputBase.absoluteFile.parentFile
+        requireNotNull(folder)
+        if (!folder.exists() && !folder.mkdirs()) error("Cannot create download folder")
 
-        val suffix = stream.format?.suffix?.takeIf { it.matches(Regex("[A-Za-z0-9]{2,5}")) } ?: "mp4"
-        val output = File(outputBase.parentFile ?: outputBase.absoluteFile.parentFile, outputBase.name + "." + suffix)
-        val partial = File(output.absolutePath + ".part")
+        val muxedId = formatSelector.takeIf { it.startsWith("m:") }?.removePrefix("m:")
+        if (muxedId != null) {
+            val stream = info.videoStreams.firstOrNull {
+                !it.isVideoOnly && (it.itag.toString() == muxedId || it.id == muxedId)
+            } ?: throw IllegalStateException("Selected progressive format is no longer available")
+            val suffix = stream.format?.suffix?.takeIf { it.matches(Regex("[A-Za-z0-9]{2,5}")) } ?: "mp4"
+            val output = File(folder, outputBase.name + "." + suffix)
+            downloadUrl(stream.content, output, shouldStop) { pct, eta, line -> onProgress(pct, eta, line) }
+            onProgress(100f, 0L, "NewPipe • complete")
+            return output
+        }
+
+        val parts = formatSelector.split("+")
+        require(parts.size == 2 && parts[0].startsWith("v:") && parts[1].startsWith("a:")) {
+            "Unsupported NewPipe format selection"
+        }
+        val videoId = parts[0].removePrefix("v:")
+        val audioId = parts[1].removePrefix("a:")
+        val video = (info.videoStreams + info.videoOnlyStreams).firstOrNull {
+            it.isVideoOnly && (it.itag.toString() == videoId || it.id == videoId)
+        } ?: throw IllegalStateException("Selected video stream is no longer available")
+        val audio = info.audioStreams.firstOrNull {
+            it.itag.toString() == audioId || it.id == audioId
+        } ?: throw IllegalStateException("Selected audio stream is no longer available")
+
+        val videoSuffix = video.format?.suffix.orEmpty().lowercase()
+        val audioSuffix = audio.format?.suffix.orEmpty().lowercase()
+        require(videoSuffix in setOf("mp4", "m4v") && audioSuffix in setOf("m4a", "mp4")) {
+            "This video/audio container combination cannot be safely muxed on this device"
+        }
+        val videoFile = File(folder, outputBase.name + ".video.part")
+        val audioFile = File(folder, outputBase.name + ".audio.part")
+        val output = File(folder, outputBase.name + ".mp4")
+        downloadUrl(video.content, videoFile, shouldStop) { pct, eta, line ->
+            onProgress(pct * 0.48f, eta, "Video • $line")
+        }
+        downloadUrl(audio.content, audioFile, shouldStop) { pct, eta, line ->
+            onProgress(48f + pct * 0.48f, eta, "Audio • $line")
+        }
+        if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+        muxMp4(videoFile, audioFile, output, shouldStop)
+        videoFile.delete()
+        audioFile.delete()
+        onProgress(100f, 0L, "NewPipe • complete")
+        return output
+    }
+
+    private fun downloadUrl(
+        mediaUrl: String,
+        output: File,
+        shouldStop: () -> Boolean,
+        onProgress: (Float, Long, String) -> Unit
+    ) {
+        require(mediaUrl.startsWith("http")) { "NewPipe returned a non-HTTP stream" }
+        val partial = if (output.name.endsWith(".part")) output else File(output.absolutePath + ".part")
         val resumeAt = partial.takeIf { it.isFile }?.length() ?: 0L
-        val connection = (URL(stream.content).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
+        val connection = (URL(mediaUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 18_000
+            readTimeout = 45_000
             instanceFollowRedirects = true
             useCaches = false
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
             if (resumeAt > 0L) setRequestProperty("Range", "bytes=$resumeAt-")
         }
-
         try {
             connection.connect()
             val status = connection.responseCode
@@ -50,39 +104,98 @@ internal object NewPipeNativeDownloader {
             val append = resumeAt > 0L && status == HttpURLConnection.HTTP_PARTIAL
             if (resumeAt > 0L && !append) partial.delete()
             val initial = if (append) resumeAt else 0L
-            val responseLength = connection.contentLengthLong.coerceAtLeast(0L)
-            val total = if (append && responseLength > 0L) initial + responseLength else responseLength
+            val length = connection.contentLengthLong.coerceAtLeast(0L)
+            val total = if (append && length > 0L) initial + length else length
             var received = initial
-
             connection.inputStream.buffered().use { input ->
                 FileOutputStream(partial, append).buffered().use { sink ->
-                    val buffer = ByteArray(128 * 1024)
+                    val buffer = ByteArray(256 * 1024)
                     while (true) {
                         if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
                         val count = input.read(buffer)
                         if (count < 0) break
                         sink.write(buffer, 0, count)
                         received += count
-                        if (total > 0L) {
-                            val percent = (received.toDouble() * 100.0 / total).toFloat().coerceIn(0f, 99.5f)
-                            onProgress(percent, 0L, "NewPipe • ${received / 1024} KB")
-                        }
+                        if (total > 0L) onProgress(
+                            (received.toDouble() * 100.0 / total).toFloat().coerceIn(0f, 99.5f),
+                            0L,
+                            "${received / 1024} KB"
+                        )
                     }
                     sink.flush()
                 }
             }
             if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
-            if (!partial.renameTo(output)) {
-                partial.copyTo(output, overwrite = true)
-                partial.delete()
+            if (output != partial) {
+                if (output.exists()) output.delete()
+                if (!partial.renameTo(output)) partial.copyTo(output, overwrite = true).also { partial.delete() }
             }
-            onProgress(100f, 0L, "NewPipe • complete")
-            return output
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun parseHeight(resolution: String): Int =
-        Regex("(\\d{3,4})p").find(resolution)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
+    private fun muxMp4(videoFile: File, audioFile: File, output: File, shouldStop: () -> Boolean) {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            audioExtractor.setDataSource(audioFile.absolutePath)
+            val target = File(output.absolutePath + ".muxing")
+            if (target.exists()) target.delete()
+            muxer = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val videoTrack = findTrack(videoExtractor, "video/")
+                ?: throw IllegalStateException("Downloaded video has no supported video track")
+            val audioTrack = findTrack(audioExtractor, "audio/")
+                ?: throw IllegalStateException("Downloaded audio has no supported audio track")
+            val outVideoTrack = muxer.addTrack(videoExtractor.getTrackFormat(videoTrack))
+            val outAudioTrack = muxer.addTrack(audioExtractor.getTrackFormat(audioTrack))
+            muxer.start()
+            copyTrack(videoExtractor, muxer, videoTrack, outVideoTrack, shouldStop)
+            copyTrack(audioExtractor, muxer, audioTrack, outAudioTrack, shouldStop)
+            muxer.stop()
+            muxer.release()
+            muxer = null
+            if (output.exists()) output.delete()
+            if (!target.renameTo(output)) target.copyTo(output, overwrite = true).also { target.delete() }
+        } finally {
+            runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+            videoExtractor.release()
+            audioExtractor.release()
+        }
+    }
+
+    private fun findTrack(extractor: MediaExtractor, prefix: String): Int? {
+        for (index in 0 until extractor.trackCount) {
+            val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
+            if (mime.startsWith(prefix)) return index
+        }
+        return null
+    }
+
+    private fun copyTrack(
+        extractor: MediaExtractor,
+        muxer: MediaMuxer,
+        sourceTrack: Int,
+        targetTrack: Int,
+        shouldStop: () -> Boolean
+    ) {
+        extractor.selectTrack(sourceTrack)
+        val format = extractor.getTrackFormat(sourceTrack)
+        val maxSize = runCatching { format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(1024 * 1024).coerceAtLeast(256 * 1024)
+        val buffer = ByteBuffer.allocate(maxSize)
+        val info = MediaCodec.BufferInfo()
+        while (true) {
+            if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
+            buffer.clear()
+            val size = extractor.readSampleData(buffer, 0)
+            if (size < 0) break
+            info.set(0, size, extractor.sampleTime, extractor.sampleFlags)
+            muxer.writeSampleData(targetTrack, buffer, info)
+            extractor.advance()
+        }
+        extractor.unselectTrack(sourceTrack)
+    }
 }
