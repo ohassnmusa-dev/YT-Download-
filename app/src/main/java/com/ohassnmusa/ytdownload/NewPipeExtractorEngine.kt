@@ -1,5 +1,7 @@
 package com.ohassnmusa.ytdownload
 
+import android.content.Context
+
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -9,7 +11,17 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.Stream
+import org.schabi.newpipe.extractor.stream.VideoStream
+import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
+import com.ohassnmusa.ytdownload.potoken.YoutubePoTokenProvider
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.OkHttpClient
+import okhttp3.Request as HttpRequest
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -123,6 +135,19 @@ internal object NewPipeExtractorEngine {
     @Volatile
     private var initialized = false
 
+    @Volatile
+    private var applicationContext: Context? = null
+
+    private val sizeProbeClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
     internal fun takeCachedStreamInfo(videoUrl: String): StreamInfo? {
         val cached = streamInfoCache[videoUrl] ?: return null
         val age = System.currentTimeMillis() - cached.first
@@ -134,11 +159,76 @@ internal object NewPipeExtractorEngine {
     }
 
     @Synchronized
-    fun initialize() {
+    fun initialize(context: Context? = null) {
+        context?.applicationContext?.let { applicationContext = it }
         if (initialized) return
         val downloader = NewPipeHttpDownloader()
         NewPipe.init(downloader)
+        applicationContext?.let { appContext ->
+            YoutubeStreamExtractor.setPoTokenProvider(YoutubePoTokenProvider(appContext))
+        }
         initialized = true
+    }
+
+    /**
+     * Probe the size of a YouTube stream without downloading its body.
+     * CDN responses normally expose the total in Content-Range for a one-byte request.
+     */
+    private fun probeContentLength(url: String): Long {
+        if (!url.startsWith("https://") && !url.startsWith("http://")) return 0L
+        val request = HttpRequest.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
+            .header("Range", "bytes=0-0")
+            .header("Accept-Encoding", "identity")
+            .get()
+            .build()
+        return runCatching {
+            sizeProbeClient.newCall(request).execute().use { response ->
+                response.header("Content-Range")
+                    ?.substringAfterLast('/', "")
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?: response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                    ?: response.body?.contentLength()?.takeIf { it > 0L }
+                    ?: 0L
+            }
+        }.getOrDefault(0L)
+    }
+
+    private fun probeStreamSizes(streams: List<Stream>): Map<String, Long> {
+        val targets = streams.mapNotNull { stream ->
+            if (!stream.isUrl || !stream.content.startsWith("http")) return@mapNotNull null
+            val key = when (stream) {
+                is VideoStream -> {
+                    val id = stream.itag.takeIf { it >= 0 }?.toString()
+                        ?: stream.id.trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    (if (stream.isVideoOnly) "v:" else "m:") + id
+                }
+                is AudioStream -> {
+                    val id = stream.itag.takeIf { it >= 0 }?.toString()
+                        ?: stream.id.trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    "a:" + id
+                }
+                else -> return@mapNotNull null
+            }
+            key to stream.content
+        }.distinctBy { it.first }.take(32)
+
+        if (targets.isEmpty()) return emptyMap()
+        val executor = Executors.newFixedThreadPool(4)
+        return try {
+            val futures = executor.invokeAll(
+                targets.map { target -> Callable { target.first to probeContentLength(target.second) } },
+                8,
+                TimeUnit.SECONDS
+            )
+            futures.mapNotNull { future ->
+                if (future.isCancelled) null else runCatching { future.get() }.getOrNull()
+            }.filter { it.second > 0L }.toMap()
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     fun search(query: String, limit: Int = 20): List<NewPipeSearchItem> {
@@ -173,26 +263,41 @@ internal object NewPipeExtractorEngine {
         val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
         streamInfoCache[videoUrl] = System.currentTimeMillis() to info
         val duration = info.duration.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
+        val allStreams = buildList<Stream> {
+            addAll(info.videoStreams)
+            addAll(info.videoOnlyStreams)
+            addAll(info.audioStreams)
+        }
+        val exactSizes = probeStreamSizes(allStreams)
+
         val videoFormats = (info.videoStreams + info.videoOnlyStreams).mapNotNull { stream ->
-            val id = stream.itag.takeIf { it >= 0 }?.toString() ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val id = stream.itag.takeIf { it >= 0 }?.toString()
+                ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val muxed = !stream.isVideoOnly
+            val formatId = (if (muxed) "m:" else "v:") + id
             NativeVideoFormat(
-                formatId = (if (muxed) "m:" else "v:") + id,
+                formatId = formatId,
                 height = stream.height.coerceAtLeast(0),
                 vcodec = stream.codec ?: "video",
                 acodec = if (muxed) "audio" else "none",
+                fileSize = exactSizes[formatId] ?: 0L,
                 tbr = stream.bitrate.coerceAtLeast(0) / 1000.0,
                 suffix = stream.format?.suffix.orEmpty()
             )
         }
         val audioFormats = info.audioStreams.mapNotNull { stream ->
-            val id = stream.itag.takeIf { it >= 0 }?.toString() ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val id = stream.itag.takeIf { it >= 0 }?.toString()
+                ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val formatId = "a:" + id
             NativeVideoFormat(
-                formatId = "a:" + id,
+                formatId = formatId,
                 height = 0,
                 vcodec = "none",
                 acodec = stream.codec ?: "audio",
-                abr = (stream.averageBitrate.takeIf { it > 0 } ?: stream.bitrate).coerceAtLeast(0) / 1000.0,
+                fileSize = exactSizes[formatId] ?: 0L,
+                abr = (stream.averageBitrate.takeIf { it > 0 } ?: stream.bitrate)
+                    .coerceAtLeast(0) / 1000.0,
                 suffix = stream.format?.suffix.orEmpty()
             )
         }
