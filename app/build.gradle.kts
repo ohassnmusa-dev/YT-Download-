@@ -65,6 +65,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("io.reactivex.rxjava3:rxjava:3.1.12")
     implementation("io.reactivex.rxjava3:rxandroid:3.0.2")
+    implementation("com.github.TeamNewPipe:nanojson:e9d656ddb49a412a5a0a5d5ef20ca7ef09549996")
     implementation("org.mozilla:rhino:1.8.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
     debugImplementation("androidx.compose.ui:ui-tooling")
