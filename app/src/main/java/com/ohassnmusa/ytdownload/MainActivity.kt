@@ -905,7 +905,7 @@ private fun YTDownloadScreen() {
                                         Text(metadata.title, color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
                                         if (metadata.uploader.isNotBlank()) Text(tr("القناة", "Channel") + ": " + metadata.uploader, color = mutedText, fontSize = 12.sp)
                                         if (metadata.durationSeconds > 0) Text(tr("المدة", "Duration") + ": " + formatDuration(metadata.durationSeconds), color = mutedText, fontSize = 12.sp)
-                                        Text(tr("يتم تجهيز بيانات التنسيقات عبر NewPipe...", "Format details are being prepared by NewPipe..."), color = accent, fontSize = 11.sp)
+                                        Text(if (busy) tr("يتم تجهيز بيانات التنسيقات عبر NewPipe...", "Format details are being prepared by NewPipe...") else status, color = if (busy) accent else mutedText, fontSize = 11.sp, maxLines = 3)
                                     }
                                 }
                             }
