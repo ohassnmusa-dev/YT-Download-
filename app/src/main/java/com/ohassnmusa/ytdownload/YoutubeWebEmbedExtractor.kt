@@ -95,7 +95,7 @@ internal object YoutubeWebEmbedExtractor {
             NewPipe.getPreferredContentCountry(),
             videoId,
             cpn,
-            null,
+            NewPipeExtractorEngine.webEmbeddedPlayerPoToken(videoId),
             signatureTimestamp
         )
         val root = JSONObject(JsonWriter.string(response))
