@@ -1,6 +1,8 @@
 package com.ohassnmusa.ytdownload.potoken
 
 import android.os.Handler
+import android.os.Build
+import android.webkit.WebView
 import android.os.Looper
 import android.util.Log
 import android.content.Context
@@ -12,7 +14,9 @@ import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 
 class YoutubePoTokenProvider(private val context: Context) : PoTokenProvider {
     val TAG = YoutubePoTokenProvider::class.simpleName
-    private val webViewSupported by lazy { true }
+    private val webViewSupported by lazy {
+        Build.VERSION.SDK_INT < 26 || WebView.getCurrentWebViewPackage() != null
+    }
     private var webViewBadImpl = false // whether the system has a bad WebView implementation
 
     private object WebPoTokenGenLock
