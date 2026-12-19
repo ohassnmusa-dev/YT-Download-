@@ -54,7 +54,8 @@ internal data class NativeVideoFormat(
     val fileSize: Long = 0L,
     val fileSizeApproximate: Long = 0L,
     val tbr: Double = 0.0,
-    val abr: Double = 0.0
+    val abr: Double = 0.0,
+    val suffix: String = ""
 )
 
 /**
@@ -173,7 +174,8 @@ internal object NewPipeExtractorEngine {
                 height = stream.height.takeIf { it > 0 } ?: Regex("(\\\\d{3,4})p").find(stream.resolution)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0,
                 vcodec = stream.codec ?: "video",
                 acodec = if (muxed) "audio" else "none",
-                tbr = stream.bitrate.coerceAtLeast(0) / 1000.0
+                tbr = stream.bitrate.coerceAtLeast(0) / 1000.0,
+                suffix = stream.format?.suffix.orEmpty()
             )
         }
         val audioFormats = info.audioStreams.mapNotNull { stream ->
@@ -183,7 +185,8 @@ internal object NewPipeExtractorEngine {
                 height = 0,
                 vcodec = "none",
                 acodec = stream.codec ?: "audio",
-                abr = (stream.averageBitrate.takeIf { it > 0 } ?: stream.bitrate).coerceAtLeast(0) / 1000.0
+                abr = (stream.averageBitrate.takeIf { it > 0 } ?: stream.bitrate).coerceAtLeast(0) / 1000.0,
+                suffix = stream.format?.suffix.orEmpty()
             )
         }
         return NativeVideoInfo(
