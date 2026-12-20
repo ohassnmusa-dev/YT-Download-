@@ -143,8 +143,8 @@ private fun YtDlpVideoInfo.toAppVideoInfo(fallbackUrl: String) = AppVideoInfo(
             acodec = format.acodec,
             fileSize = format.fileSize,
             fileSizeApproximate = format.fileSizeApproximate,
-            tbr = format.tbr,
-            abr = format.abr,
+            tbr = format.tbr.toDouble(),
+            abr = format.abr.toDouble(),
             directUrl = null,
             extension = "mp4",
             audioOnly = format.vcodec == "none"
