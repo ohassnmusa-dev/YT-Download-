@@ -338,12 +338,15 @@ internal object NewPipeNativeDownloader {
 
                             if (existing < expected) {
                                 val requestFrom = from + existing
-                                val request = Request.Builder()
+                                val requestBuilder = Request.Builder()
                                     .url(mediaUrl)
                                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
                                     .header("Range", "bytes=$requestFrom-$to")
                                     .header("Accept-Encoding", "identity")
-                                    .build()
+                                YoutubeCookieStore.cookieHeaderFor(mediaUrl).takeIf { it.isNotBlank() }?.let {
+                                    requestBuilder.header("Cookie", it)
+                                }
+                                val request = requestBuilder.build()
 
                                 executeTracked(cancellationKey, request) { response ->
                                     if (response.code != 206) throw IllegalStateException("Range request rejected: HTTP ${response.code}")
@@ -429,6 +432,9 @@ internal object NewPipeNativeDownloader {
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
             .header("Accept-Encoding", "identity")
         if (resumeAt > 0L) requestBuilder.header("Range", "bytes=$resumeAt-")
+        YoutubeCookieStore.cookieHeaderFor(mediaUrl).takeIf { it.isNotBlank() }?.let {
+            requestBuilder.header("Cookie", it)
+        }
         executeTracked(cancellationKey, requestBuilder.build()) { response ->
             val status = response.code
             if (status !in 200..299) throw IllegalStateException("NewPipe HTTP $status")
