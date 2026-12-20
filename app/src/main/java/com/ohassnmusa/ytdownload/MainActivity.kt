@@ -1531,6 +1531,20 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
             }.thenBy { it.abr }
         )?.let { it to estimated(it) }
 
+    val compatibleWebmAudio = audioFormats
+        .filter {
+            it.suffix.lowercase() == "webm" &&
+                (it.acodec.orEmpty().contains("vorbis", ignoreCase = true) ||
+                    (android.os.Build.VERSION.SDK_INT >= 29 &&
+                        it.acodec.orEmpty().contains("opus", ignoreCase = true)))
+        }
+        .minWithOrNull(
+            compareBy<NativeVideoFormat> {
+                val size = estimated(it).bytes
+                if (size > 0L) size else Long.MAX_VALUE
+            }.thenBy { it.abr }
+        )?.let { it to estimated(it) }
+
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
         val candidates = formats
@@ -1556,6 +1570,21 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
                     format.formatId.startsWith("v:") &&
                         format.suffix.lowercase() in setOf("mp4", "m4v") -> {
                         val audio = compatibleMuxAudio ?: return@mapNotNull null
+                        QualityChoice(
+                            height,
+                            "${height}p",
+                            format.formatId + "+" + audio.first.formatId,
+                            size.bytes + audio.second.bytes,
+                            size.approximate || audio.second.approximate ||
+                                size.bytes <= 0L || audio.second.bytes <= 0L
+                        )
+                    }
+
+                    format.formatId.startsWith("v:") &&
+                        format.suffix.lowercase() == "webm" &&
+                        (format.vcodec.orEmpty().contains("vp8", ignoreCase = true) ||
+                            format.vcodec.orEmpty().contains("vp9", ignoreCase = true)) -> {
+                        val audio = compatibleWebmAudio ?: return@mapNotNull null
                         QualityChoice(
                             height,
                             "${height}p",
