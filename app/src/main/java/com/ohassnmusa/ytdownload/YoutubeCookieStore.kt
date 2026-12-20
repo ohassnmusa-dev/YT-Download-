@@ -131,10 +131,6 @@ internal object YoutubeCookieStore {
         for (lineRaw in raw.lineSequence()) {
             val line = lineRaw.trim()
             if (line.isBlank()) continue
-            if (line.startsWith("Cookie:", ignoreCase = true)) {
-                parseCookieHeader(line.substringAfter(':').trim()).forEach(records::add)
-                continue
-            }
             val netscapeLine = line.startsWith("#HttpOnly_", ignoreCase = true)
             if (line.startsWith("#") && !netscapeLine) continue
             val normalized = if (netscapeLine) line.removePrefix("#HttpOnly_") else line
@@ -150,10 +146,6 @@ internal object YoutubeCookieStore {
             records += CookieRecord(domain, path, name, value, expires, secure)
         }
 
-        // Some cookie exporters save a raw "name=value; name2=value2" header, not Netscape format.
-        if (records.isEmpty() && !trimmed.contains('\n') && trimmed.contains('=')) {
-            records += parseCookieHeader(trimmed)
-        }
         val now = System.currentTimeMillis() / 1000L
         return records.filter { it.expiresAtSeconds <= 0L || it.expiresAtSeconds > now }
             .distinctBy { "${it.domain}|${it.path}|${it.name}" }
@@ -192,18 +184,6 @@ internal object YoutubeCookieStore {
             )
         }
         return result.distinctBy { "${it.domain}|${it.path}|${it.name}" }
-    }
-
-    private fun parseCookieHeader(raw: String): List<CookieRecord> {
-        val supported = listOf("youtube.com", "google.com")
-        return raw.split(';').mapNotNull { token ->
-            val separator = token.indexOf('=')
-            if (separator <= 0) return@mapNotNull null
-            val name = token.substring(0, separator).trim()
-            val value = token.substring(separator + 1).trim()
-            if (name.isBlank()) return@mapNotNull null
-            CookieRecord(".youtube.com", "/", name, value, 0L, true)
-        }.filter { record -> supported.any { record.domain.endsWith(it) } }
     }
 
     private fun normalizeDomain(raw: String): String? {
