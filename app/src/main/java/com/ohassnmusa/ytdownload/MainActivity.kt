@@ -81,7 +81,6 @@ import androidx.compose.ui.unit.sp
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
-import com.yausername.youtubedl_android.mapper.VideoFormat as YtDlpVideoFormat
 import com.yausername.youtubedl_android.mapper.VideoInfo as YtDlpVideoInfo
 import com.ohassnmusa.ytdownload.engine.EngineVideoInfo
 import com.ohassnmusa.ytdownload.engine.ReferenceYoutubeEngine
@@ -352,23 +351,34 @@ private fun YTDownloadScreen() {
         }
     }
 
-    fun publishVideoToGallery(source: File): Uri? {
+    fun publishVideoToGallery(source: File, audioOnly: Boolean = false): Uri? {
         if (android.os.Build.VERSION.SDK_INT < 29) return null
-        val mime = when (source.extension.lowercase(Locale.ROOT)) {
+        val extension = source.extension.lowercase(Locale.ROOT)
+        val audio = audioOnly || extension in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")
+        val mime = when (extension) {
             "mp4", "m4v" -> "video/mp4"
             "webm" -> "video/webm"
             "mkv" -> "video/x-matroska"
             "mov" -> "video/quicktime"
             "3gp" -> "video/3gpp"
-            else -> "video/*"
+            "m4a" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "mp3" -> "audio/mpeg"
+            "opus" -> "audio/opus"
+            "ogg" -> "audio/ogg"
+            "wav" -> "audio/wav"
+            "flac" -> "audio/flac"
+            else -> if (audio) "audio/*" else "video/*"
         }
+        val collection = if (audio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val relativePath = (if (audio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES) + "/YT Download"
         val values = android.content.ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/YT Download")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        val uri = context.contentResolver.insert(collection, values) ?: return null
         try {
             context.contentResolver.openOutputStream(uri, "w")?.use { output ->
                 source.inputStream().use { input -> input.copyTo(output) }
@@ -774,7 +784,7 @@ private fun YTDownloadScreen() {
                     val stagedFile = completedOutput
                     if (stagedFile != null) {
                         val published = runCatching {
-                            withContext(Dispatchers.IO) { publishVideoToGallery(stagedFile) }
+                            withContext(Dispatchers.IO) { publishVideoToGallery(stagedFile, audioOnly = task.height == 0) }
                         }.getOrNull()
                         task.detail = if (published != null) {
                             "اكتمل التنزيل • محفوظ في Movies/YT Download"
@@ -868,7 +878,7 @@ private fun YTDownloadScreen() {
     }
 
     fun updateEngine() {
-        if (!engineReady || updating) return
+        if (!ytDlpFallbackReady || updating) return
         updating = true
         status = "جارٍ تحديث yt-dlp..."
         scope.launch {
@@ -1400,11 +1410,11 @@ private fun YTDownloadScreen() {
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(tr("محرك التنزيل", "Download engine"), color = foreground, fontWeight = FontWeight.Bold)
-                                Text("yt-dlp: $engineVersion", color = Muted, fontSize = 12.sp)
-                                Button(onClick = { updateEngine() }, enabled = engineReady && !updating, colors = ButtonDefaults.buttonColors(containerColor = Emerald)) {
-                                    Text(if (updating) "جارٍ التحديث..." else "تحديث yt-dlp", color = Background)
+                                Text("NewPipe + fallback: $engineVersion", color = Muted, fontSize = 12.sp)
+                                Button(onClick = { updateEngine() }, enabled = ytDlpFallbackReady && !updating, colors = ButtonDefaults.buttonColors(containerColor = Emerald)) {
+                                    Text(if (updating) "جارٍ التحديث..." else "تحديث yt-dlp الاحتياطي", color = Background)
                                 }
-                                Text(tr("يحتوي المحرك على QuickJS مدمجًا لتشغيل JavaScript المطلوب لبعض منصات الفيديو.", "The engine includes QuickJS for JavaScript required by some video platforms."), color = mutedText, fontSize = 11.sp)
+                                Text(tr("NewPipe هو المسار الأساسي للاستخراج؛ yt-dlp يبقى كمسار احتياطي. تنزيل الروابط المباشرة يتم عبر HTTP مجزأ مع الاستئناف.", "NewPipe is the primary extractor; yt-dlp remains as fallback. Direct streams use resumable segmented HTTP transfers."), color = mutedText, fontSize = 11.sp)
                             }
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
