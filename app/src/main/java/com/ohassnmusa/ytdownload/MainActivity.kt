@@ -1578,6 +1578,40 @@ private fun YTDownloadScreen() {
     }
 }
 
+/**
+ * Accepts normal YouTube links, youtu.be short links and /shorts/{id}, then normalizes
+ * every supported direct video link to a canonical watch URL understood by NewPipe.
+ */
+private fun normalizeYouTubeDirectUrl(input: String): String? {
+    val raw = input.trim()
+    if (raw.isBlank()) return null
+    val candidate = when {
+        raw.startsWith("https://", ignoreCase = true) || raw.startsWith("http://", ignoreCase = true) -> raw
+        raw.startsWith("www.", ignoreCase = true) ||
+            raw.startsWith("youtube.com/", ignoreCase = true) ||
+            raw.startsWith("m.youtube.com/", ignoreCase = true) ||
+            raw.startsWith("music.youtube.com/", ignoreCase = true) ||
+            raw.startsWith("youtu.be/", ignoreCase = true) ||
+            raw.startsWith("youtube-nocookie.com/", ignoreCase = true) -> "https://$raw"
+        else -> return null
+    }
+    val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+    val allowedHost = host == "youtu.be" || host == "youtube.com" ||
+        host.endsWith(".youtube.com") || host == "youtube-nocookie.com" ||
+        host.endsWith(".youtube-nocookie.com")
+    if (!allowedHost) return null
+
+    val segments = uri.pathSegments
+    val id = when {
+        host == "youtu.be" -> segments.firstOrNull()
+        segments.firstOrNull() in setOf("shorts", "embed", "live", "v") -> segments.getOrNull(1)
+        else -> uri.getQueryParameter("v")
+    }?.trim().orEmpty()
+    if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return null
+    return "https://www.youtube.com/watch?v=$id"
+}
+
 private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val durationSeconds = info.duration.toLong()
     val formats = info.formats
