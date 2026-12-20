@@ -481,8 +481,10 @@ private fun YTDownloadScreen() {
         val ytDlpInit = runCatching {
             withContext(Dispatchers.IO) {
                 YoutubeDL.getInstance().init(context.applicationContext)
-                FFmpeg.getInstance().init(context.applicationContext)
             }
+        }
+        val ffmpegInit = runCatching {
+            withContext(Dispatchers.IO) { FFmpeg.getInstance().init(context.applicationContext) }
         }
         ytDlpFallbackReady = ytDlpInit.isSuccess
         engineReady = referenceEngineReady || ytDlpFallbackReady
@@ -497,9 +499,9 @@ private fun YTDownloadScreen() {
             "fallback unavailable"
         }
 
-        engineVersion = "NewPipe 0.27.1 • yt-dlp $ytDlpVersion"
+        engineVersion = "NewPipe 0.27.1 • yt-dlp $ytDlpVersion • FFmpeg ${if (ffmpegInit.isSuccess) "ready" else "unavailable"}"
         status = if (engineReady) {
-            "محرك البحث والاستخراج جاهز. ألصق رابطاً أو ابحث عن فيديو على YouTube."
+            "NewPipe جاهز للبحث والاستخراج، مع مسار yt-dlp احتياطي عند الحاجة."
         } else {
             val error = newPipeInit.exceptionOrNull() ?: ytDlpInit.exceptionOrNull()
             "تعذر تهيئة محركي الاستخراج: ${error?.let { friendlyError(it) } ?: "Unknown engine error"}"
