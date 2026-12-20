@@ -99,6 +99,16 @@ private class NewPipeHttpDownloader : Downloader() {
             builder.removeHeader(name)
             values.forEach { value -> builder.addHeader(name, value) }
         }
+        val storedCookies = YoutubeCookieStore.cookieHeaderFor(url)
+        if (storedCookies.isNotBlank()) {
+            val suppliedCookie = request.headers().entries
+                .firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
+                ?.value.orEmpty().joinToString("; ")
+            val combined = listOf(suppliedCookie, storedCookies)
+                .filter { it.isNotBlank() }
+                .joinToString("; ")
+            builder.header("Cookie", combined)
+        }
 
         client.newCall(builder.build()).execute().use { response ->
             if (response.code == 429) {
@@ -163,7 +173,10 @@ internal object NewPipeExtractorEngine {
 
     @Synchronized
     fun initialize(context: Context? = null) {
-        context?.applicationContext?.let { applicationContext = it }
+        context?.applicationContext?.let {
+            applicationContext = it
+            YoutubeCookieStore.initialize(it)
+        }
         if (initialized) return
         val downloader = NewPipeHttpDownloader()
         NewPipe.init(downloader)
