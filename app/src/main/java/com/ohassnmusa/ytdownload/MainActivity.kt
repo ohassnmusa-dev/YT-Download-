@@ -152,6 +152,12 @@ private fun YTDownloadScreen() {
     var choices by remember { mutableStateOf<List<QualityChoice>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<VideoSearchResult>>(emptyList()) }
     var loadingResultUrl by remember { mutableStateOf<String?>(null) }
+    var previewMode by remember { mutableStateOf(false) }
+    var previewVideoUrl by remember { mutableStateOf<String?>(null) }
+    var previewStreamUrl by remember { mutableStateOf<String?>(null) }
+    var previewTitle by remember { mutableStateOf("") }
+    var previewError by remember { mutableStateOf("") }
+    var previewVideoView by remember { mutableStateOf<VideoView?>(null) }
     var refinedVideoMetadata by remember { mutableStateOf<VideoResCacheInfo?>(null) }
     var selectedVideoUrl by remember { mutableStateOf<String?>(null) }
     val newPipeRefreshJobs = remember { mutableMapOf<String, Job>() }
@@ -690,6 +696,37 @@ private fun YTDownloadScreen() {
         }
     }
 
+    fun openOnlinePreview(result: VideoSearchResult) {
+        previewMode = true
+        previewVideoUrl = result.url
+        previewStreamUrl = null
+        previewTitle = result.title
+        previewError = ""
+        videoPreparing = true
+        videoIsPlaying = true
+        videoDuration = result.duration * 1000
+        videoPosition = 0
+        selectedMedia = null
+        page = "player"
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    NewPipeExtractorEngine.resolvePreviewStreamUrl(result.url)
+                }
+            }.onSuccess { streamUrl ->
+                if (previewVideoUrl == result.url) {
+                    previewStreamUrl = streamUrl
+                    previewError = ""
+                }
+            }.onFailure { error ->
+                if (previewVideoUrl == result.url) {
+                    previewError = friendlyError(error)
+                    videoPreparing = false
+                }
+            }
+        }
+    }
+
     fun launchTask(task: DownloadTask) {
         if (task.state == "completed" || task.state == "cancelled" || task.state == "cancelling" || downloadJobs[task.id]?.isActive == true) return
         task.pauseRequested.set(false)
@@ -962,7 +999,7 @@ private fun YTDownloadScreen() {
                                 searchResults.forEach { result ->
                                     Card(
                                         modifier = Modifier.fillMaxWidth().clickable {
-                                            openSearchResult(result)
+                                            openOnlinePreview(result)
                                         },
                                         colors = CardDefaults.cardColors(containerColor = panelColor),
                                         shape = RoundedCornerShape(16.dp)
@@ -980,7 +1017,7 @@ private fun YTDownloadScreen() {
                                                 Text(result.title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2)
                                                 if (result.uploader.isNotBlank()) Text(result.uploader, color = mutedText, fontSize = 11.sp, maxLines = 1)
                                                 if (result.duration > 0) Text(formatDuration(result.duration), color = mutedText, fontSize = 10.sp)
-                                                Text(tr("اختيار وتحميل", "Select & download"), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                Text(tr("تشغيل المعاينة", "Play preview"), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             }
                                             IconButton(onClick = { openSearchResult(result) }) {
                                                 if (loadingResultUrl == result.url) {
@@ -1174,6 +1211,93 @@ private fun YTDownloadScreen() {
                         }
                     }
                     "player" -> {
+                        if (previewMode) {
+                            Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(previewTitle, color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
+                                Box(
+                                    Modifier.weight(1f).fillMaxWidth().background(Color.Black, RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    previewStreamUrl?.let { streamUrl ->
+                                        key(streamUrl) {
+                                            AndroidView(
+                                                factory = { ctx ->
+                                                    VideoView(ctx).apply {
+                                                        keepScreenOn = true
+                                                        val controller = MediaController(ctx)
+                                                        controller.setAnchorView(this)
+                                                        setMediaController(controller)
+                                                        setOnPreparedListener { player ->
+                                                            videoPreparing = false
+                                                            videoDuration = player.duration
+                                                            if (videoIsPlaying) start() else pause()
+                                                        }
+                                                        setOnErrorListener { _, _, _ ->
+                                                            videoPreparing = false
+                                                            videoIsPlaying = false
+                                                            previewError = tr("تعذر تشغيل معاينة هذا الفيديو.", "Unable to play this video preview.")
+                                                            true
+                                                        }
+                                                        setVideoURI(Uri.parse(streamUrl))
+                                                        previewVideoView = this
+                                                    }
+                                                },
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                    if (videoPreparing) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            CircularProgressIndicator(color = accent, strokeWidth = 3.dp)
+                                            Text(tr("جارٍ تجهيز مشغل الفيديو...", "Preparing video player..."), color = Color.White, fontSize = 12.sp)
+                                        }
+                                    }
+                                    if (previewError.isNotBlank()) {
+                                        Text(previewError, color = Color.White, modifier = Modifier.padding(18.dp))
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            previewVideoView?.start()
+                                            videoIsPlaying = true
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        colors = ButtonDefaults.buttonColors(containerColor = buttonAccent),
+                                        enabled = previewStreamUrl != null
+                                    ) { Text(tr("تشغيل", "Play")) }
+                                    OutlinedButton(
+                                        onClick = {
+                                            previewVideoView?.pause()
+                                            videoIsPlaying = false
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        enabled = previewStreamUrl != null
+                                    ) { Text(tr("إيقاف مؤقت", "Pause")) }
+                                    OutlinedButton(
+                                        onClick = {
+                                            previewVideoView?.stopPlayback()
+                                            previewVideoView = null
+                                            previewMode = false
+                                            previewVideoUrl = null
+                                            previewStreamUrl = null
+                                            previewError = ""
+                                            videoPreparing = false
+                                            page = "home"
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(tr("رجوع", "Back")) }
+                                }
+                                Text(
+                                    tr("المعاينة تستخدم رابط بث مؤقتاً ولا تحفظه في سجل التطبيق.", "Preview uses a temporary stream URL and does not save it to app history."),
+                                    color = mutedText,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        } else {
                         val mediaFile = selectedMedia
                         if (mediaFile != null && mediaFile.mediaKind != "audio") {
                             val activity = context as? android.app.Activity
@@ -1383,6 +1507,7 @@ private fun YTDownloadScreen() {
                                 }
                                 OutlinedButton(onClick = { page = "files" }, modifier = Modifier.fillMaxWidth()) { Text(tr("العودة إلى ملفاتي", "Back to My files")) }
                             }
+                        }
                         }
                     }
                     else -> Column(
