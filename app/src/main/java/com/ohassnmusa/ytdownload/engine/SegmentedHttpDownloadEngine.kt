@@ -183,6 +183,9 @@ internal class SegmentedHttpDownloadEngine {
                                 .build()
 
                             client.newCall(segmentRequest).execute().use { response ->
+                                if (response.code == 403 || response.code == 410) {
+                                    throw IOException("فشل طلب التنزيل: HTTP ${response.code}")
+                                }
                                 if (response.code != 206) {
                                     throw RangeNotSupportedException("الخادم لا يحترم طلبات Range")
                                 }
