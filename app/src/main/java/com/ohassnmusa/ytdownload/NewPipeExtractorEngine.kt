@@ -23,6 +23,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentHashMap
+import java.util.Locale
 
 /**
  * Search-result model returned by NewPipe's YoutubeSearchExtractor.
