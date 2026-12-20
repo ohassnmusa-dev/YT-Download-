@@ -1,0 +1,12 @@
+NewPipe Extractor dependency notice
+
+YT Download uses NewPipe Extractor v0.27.1 from TeamNewPipe:
+https://github.com/TeamNewPipe/NewPipeExtractor
+
+NewPipe Extractor is licensed under GNU General Public License v3.0.
+The upstream license text is available at:
+https://www.gnu.org/licenses/gpl-3.0.txt
+
+This notice is provided to identify the third-party dependency. Distribution of
+an application containing this dependency must comply with the applicable GPL-3.0
+requirements, including source-code and corresponding-license obligations.
