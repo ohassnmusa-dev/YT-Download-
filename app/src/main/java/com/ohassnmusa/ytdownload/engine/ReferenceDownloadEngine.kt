@@ -23,73 +23,99 @@ internal class ReferenceDownloadEngine(private val context: Context) {
         cookies: SharedPreferences,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): File = withContext(Dispatchers.IO) {
-        val info = ReferenceYoutubeEngine.getVideoInfo(videoPageUrl, cookies)
-        val token = streamToken.split('|')
-        when (token.firstOrNull()) {
-            "npa" -> {
-                val audioId = token.getOrNull(1).orEmpty()
-                val audio = info.formats.firstOrNull { it.audioOnly && it.formatId == audioId }
-                    ?: error("تعذر تحديث رابط الصوت. أعد فحص الفيديو")
-                val output = outputFile(destinationBase, audio.extension)
-                http.download(audio.directUrl, output, ReferenceYoutubeEngine.streamHeaders(cookies, audio.directUrl), onProgress)
-            }
-            "npv" -> {
-                val videoId = token.getOrNull(1).orEmpty()
-                val audioId = token.getOrNull(2).orEmpty()
-                val video = info.formats.firstOrNull {
-                    !it.audioOnly && it.height > 0 && it.formatId == videoId
-                } ?: error("تعذر تحديث رابط الفيديو. أعد فحص الفيديو")
-
-                if (audioId.isBlank() || video.acodec != "none") {
-                    val output = outputFile(destinationBase, video.extension)
-                    http.download(video.directUrl, output, ReferenceYoutubeEngine.streamHeaders(cookies, video.directUrl), onProgress)
-                } else {
-                    val audio = info.formats.firstOrNull {
-                        it.audioOnly && it.formatId == audioId
-                    } ?: error("تعذر تحديث رابط الصوت المنفصل. أعد فحص الفيديو")
-
-                    val videoTemp = File(destinationBase.parentFile, destinationBase.name + ".video." + safeExtension(video.extension))
-                    val audioTemp = File(destinationBase.parentFile, destinationBase.name + ".audio." + safeExtension(audio.extension))
-                    var videoDone = 0L
-                    var videoTotal = video.sizeBytes
-                    var audioDone = 0L
-                    var audioTotal = audio.sizeBytes
-                    val report = {
-                        val total = (videoTotal.coerceAtLeast(0L) + audioTotal.coerceAtLeast(0L))
-                        val current = videoDone + audioDone
-                        onProgress(current, total)
-                    }
-
-                    try {
-                        http.download(
-                            video.directUrl,
-                            videoTemp,
-                            ReferenceYoutubeEngine.streamHeaders(cookies, video.directUrl)
-                        ) { done, total ->
-                            videoDone = done
-                            if (total > 0L) videoTotal = total
-                            report()
-                        }
-
+        var lastExpiredLinkError: Exception? = null
+        for (attempt in 0..1) {
+            try {
+                val info = ReferenceYoutubeEngine.getVideoInfo(videoPageUrl, cookies)
+                val token = streamToken.split('|')
+                return@withContext when (token.firstOrNull()) {
+                    "npa" -> {
+                        val audioId = token.getOrNull(1).orEmpty()
+                        val audio = info.formats.firstOrNull { it.audioOnly && it.formatId == audioId }
+                            ?: error("تعذر تحديث رابط الصوت. أعد فحص الفيديو")
+                        val output = outputFile(destinationBase, audio.extension)
                         http.download(
                             audio.directUrl,
-                            audioTemp,
-                            ReferenceYoutubeEngine.streamHeaders(cookies, audio.directUrl)
-                        ) { done, total ->
-                            audioDone = done
-                            if (total > 0L) audioTotal = total
-                            report()
-                        }
-
-                        mergeTracks(videoTemp, audioTemp, destinationBase, video, audio)
-                    } finally {
-                        videoTemp.delete()
-                        audioTemp.delete()
+                            output,
+                            ReferenceYoutubeEngine.streamHeaders(cookies, audio.directUrl),
+                            onProgress
+                        )
                     }
+                    "npv" -> {
+                        val videoId = token.getOrNull(1).orEmpty()
+                        val audioId = token.getOrNull(2).orEmpty()
+                        val video = info.formats.firstOrNull {
+                            !it.audioOnly && it.height > 0 && it.formatId == videoId
+                        } ?: error("تعذر تحديث رابط الفيديو. أعد فحص الفيديو")
+
+                        if (audioId.isBlank() || video.acodec != "none") {
+                            val output = outputFile(destinationBase, video.extension)
+                            http.download(
+                                video.directUrl,
+                                output,
+                                ReferenceYoutubeEngine.streamHeaders(cookies, video.directUrl),
+                                onProgress
+                            )
+                        } else {
+                            val audio = info.formats.firstOrNull {
+                                it.audioOnly && it.formatId == audioId
+                            } ?: error("تعذر تحديث رابط الصوت المنفصل. أعد فحص الفيديو")
+
+                            val videoTemp = File(destinationBase.parentFile, destinationBase.name + ".video." + safeExtension(video.extension))
+                            val audioTemp = File(destinationBase.parentFile, destinationBase.name + ".audio." + safeExtension(audio.extension))
+                            var videoDone = 0L
+                            var videoTotal = video.sizeBytes
+                            var audioDone = 0L
+                            var audioTotal = audio.sizeBytes
+                            val report = {
+                                val total = videoTotal.coerceAtLeast(0L) + audioTotal.coerceAtLeast(0L)
+                                onProgress(videoDone + audioDone, total)
+                            }
+
+                            try {
+                                http.download(
+                                    video.directUrl,
+                                    videoTemp,
+                                    ReferenceYoutubeEngine.streamHeaders(cookies, video.directUrl)
+                                ) { done, total ->
+                                    videoDone = done
+                                    if (total > 0L) videoTotal = total
+                                    report()
+                                }
+
+                                http.download(
+                                    audio.directUrl,
+                                    audioTemp,
+                                    ReferenceYoutubeEngine.streamHeaders(cookies, audio.directUrl)
+                                ) { done, total ->
+                                    audioDone = done
+                                    if (total > 0L) audioTotal = total
+                                    report()
+                                }
+
+                                mergeTracks(videoTemp, audioTemp, destinationBase, video, audio)
+                            } finally {
+                                videoTemp.delete()
+                                audioTemp.delete()
+                            }
+                        }
+                    }
+                    else -> throw IllegalArgumentException("تنسيق NewPipe غير معروف")
                 }
+            } catch (e: Exception) {
+                val message = e.message.orEmpty()
+                val expired = message.contains("HTTP 403", ignoreCase = true) ||
+                    message.contains("HTTP 410", ignoreCase = true) ||
+                    message.contains("signature expired", ignoreCase = true) ||
+                    message.contains("URL expired", ignoreCase = true)
+                if (attempt == 0 && expired) {
+                    lastExpiredLinkError = e
+                    continue
+                }
+                throw e
             }
-            else -> throw IllegalArgumentException("تنسيق NewPipe غير معروف")
         }
+        throw lastExpiredLinkError ?: IOException("تعذر تحديث رابط الوسائط")
     }
 
     fun cancel(destinationBase: File, deletePartialData: Boolean) {
