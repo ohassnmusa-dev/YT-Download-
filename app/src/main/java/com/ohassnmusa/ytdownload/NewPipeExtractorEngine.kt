@@ -330,39 +330,49 @@ internal object NewPipeExtractorEngine {
 
     internal fun extractVideoInfo(videoUrl: String): NativeVideoInfo {
         initialize()
-        val info = try {
+
+        // Keep the NewPipe result when available, but do not treat an audio-only result
+        // as proof that YouTube has no video formats. Some player clients expose different
+        // subsets of formats, so query the embedded player as a complementary source.
+        val info = runCatching {
             StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-        } catch (extractorError: Exception) {
-            // If the Android player path rejects anonymous playback, try YouTube's embedded
-            // player. This only works for videos YouTube permits to be embedded anonymously.
-            return YoutubeWebEmbedExtractor.extractVideoInfo(videoUrl)
-        }
-        streamInfoCache[videoUrl] = System.currentTimeMillis() to info
-        val duration = info.duration.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }.getOrNull()
 
-        val allStreams = buildList<Stream> {
-            addAll(info.videoStreams)
-            addAll(info.videoOnlyStreams)
-            addAll(info.audioStreams)
+        if (info != null) {
+            streamInfoCache[videoUrl] = System.currentTimeMillis() to info
         }
-        val exactSizes = probeStreamSizes(allStreams)
 
-        val videoFormats = (info.videoStreams + info.videoOnlyStreams).mapNotNull { stream ->
-            val id = stream.itag.takeIf { it >= 0 }?.toString()
-                ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val muxed = !stream.isVideoOnly
-            val formatId = (if (muxed) "m:" else "v:") + id
-            NativeVideoFormat(
-                formatId = formatId,
-                height = stream.height.coerceAtLeast(0),
-                vcodec = stream.codec ?: "video",
-                acodec = if (muxed) "audio" else "none",
-                fileSize = exactSizes[formatId] ?: 0L,
-                tbr = stream.bitrate.coerceAtLeast(0) / 1000.0,
-                suffix = stream.format?.suffix.orEmpty()
-            )
-        }
-        val audioFormats = info.audioStreams.mapNotNull { stream ->
+        val duration = info?.duration?.coerceAtLeast(0L)
+            ?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0
+
+        val allStreams = info?.let {
+            buildList<Stream> {
+                addAll(it.videoStreams)
+                addAll(it.videoOnlyStreams)
+                addAll(it.audioStreams)
+            }
+        }.orEmpty()
+        val exactSizes = if (allStreams.isNotEmpty()) probeStreamSizes(allStreams) else emptyMap()
+
+        val videoFormats = info?.let { streamInfo ->
+            (streamInfo.videoStreams + streamInfo.videoOnlyStreams).mapNotNull { stream ->
+                val id = stream.itag.takeIf { it >= 0 }?.toString()
+                    ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val muxed = !stream.isVideoOnly
+                val formatId = (if (muxed) "m:" else "v:") + id
+                NativeVideoFormat(
+                    formatId = formatId,
+                    height = stream.height.coerceAtLeast(0),
+                    vcodec = stream.codec ?: "video",
+                    acodec = if (muxed) "audio" else "none",
+                    fileSize = exactSizes[formatId] ?: 0L,
+                    tbr = stream.bitrate.coerceAtLeast(0) / 1000.0,
+                    suffix = stream.format?.suffix.orEmpty()
+                )
+            }
+        }.orEmpty()
+
+        val audioFormats = info?.audioStreams?.mapNotNull { stream ->
             val id = stream.itag.takeIf { it >= 0 }?.toString()
                 ?: stream.id.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val formatId = "a:" + id
@@ -376,17 +386,37 @@ internal object NewPipeExtractorEngine {
                     .coerceAtLeast(0) / 1000.0,
                 suffix = stream.format?.suffix.orEmpty()
             )
+        }.orEmpty()
+
+        // Request the complementary player response when NewPipe omitted video formats,
+        // or exposed only video-only streams without a usable audio companion.
+        val needsComplementaryFormats = videoFormats.isEmpty() ||
+            (videoFormats.none { it.acodec != null && it.acodec != "none" } && audioFormats.isEmpty())
+        val embedded = if (needsComplementaryFormats) {
+            runCatching { YoutubeWebEmbedExtractor.extractVideoInfo(videoUrl) }.getOrNull()
+        } else {
+            null
         }
-        if (videoFormats.isEmpty() && audioFormats.isEmpty()) {
-            return YoutubeWebEmbedExtractor.extractVideoInfo(videoUrl)
+
+        val mergedFormats = (videoFormats + audioFormats + embedded?.formats.orEmpty())
+            .distinctBy { it.formatId }
+
+        if (mergedFormats.isEmpty()) {
+            val cause = runCatching { StreamInfo.getInfo(ServiceList.YouTube, videoUrl) }.exceptionOrNull()
+            throw IllegalStateException(
+                "YouTube did not return usable video or audio formats. " +
+                    (cause?.message ?: "The available player clients returned no formats."),
+                cause
+            )
         }
+
         return NativeVideoInfo(
-            title = info.name.orEmpty().ifBlank { "YouTube video" },
-            thumbnail = info.thumbnails.firstOrNull()?.url,
-            uploader = info.uploaderName.orEmpty(),
-            duration = duration,
+            title = info?.name.orEmpty().ifBlank { embedded?.title ?: "YouTube video" },
+            thumbnail = info?.thumbnails?.firstOrNull()?.url ?: embedded?.thumbnail,
+            uploader = info?.uploaderName.orEmpty().ifBlank { embedded?.uploader.orEmpty() },
+            duration = duration.takeIf { it > 0 } ?: embedded?.duration ?: 0,
             webpageUrl = videoUrl,
-            formats = videoFormats + audioFormats
+            formats = mergedFormats
         )
     }
 
