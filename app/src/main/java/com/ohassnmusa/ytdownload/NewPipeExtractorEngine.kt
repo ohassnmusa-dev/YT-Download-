@@ -79,6 +79,7 @@ private class NewPipeHttpDownloader : Downloader() {
         .connectTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
         .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
         .callTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
+        .cookieJar(YouTubeCookieStore.cookieJar)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -146,6 +147,7 @@ internal object NewPipeExtractorEngine {
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(3, TimeUnit.SECONDS)
             .callTimeout(5, TimeUnit.SECONDS)
+            .cookieJar(YouTubeCookieStore.cookieJar)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
@@ -163,7 +165,10 @@ internal object NewPipeExtractorEngine {
 
     @Synchronized
     fun initialize(context: Context? = null) {
-        context?.applicationContext?.let { applicationContext = it }
+        context?.applicationContext?.let {
+            applicationContext = it
+            YouTubeCookieStore.initialize(it)
+        }
         if (initialized) return
         val downloader = NewPipeHttpDownloader()
         NewPipe.init(downloader)
@@ -264,6 +269,23 @@ internal object NewPipeExtractorEngine {
             .distinctBy { it.url }
             .take(limit.coerceIn(1, 50))
             .toList()
+    }
+
+    /**
+     * Resolve a short-lived progressive stream URL for immediate in-app preview.
+     * URLs are held only in memory and are never persisted in preferences or download history.
+     */
+    internal fun previewStreamUrl(videoUrl: String): String? {
+        initialize()
+        return runCatching {
+            val info = takeCachedStreamInfo(videoUrl) ?: StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+            info.videoStreams
+                .filter { !it.isVideoOnly && it.isUrl && it.content.startsWith("http") }
+                .maxByOrNull { it.height * 1_000_000L + it.bitrate }
+                ?.content
+        }.getOrNull() ?: runCatching {
+            YoutubeWebEmbedExtractor.resolvePreviewStream(videoUrl)
+        }.getOrNull()
     }
 
     internal fun extractVideoInfo(videoUrl: String): NativeVideoInfo {
