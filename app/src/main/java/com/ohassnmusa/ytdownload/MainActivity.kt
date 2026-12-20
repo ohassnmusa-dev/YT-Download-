@@ -212,14 +212,14 @@ private fun YTDownloadScreen() {
         if (uri != null) {
             scope.launch {
                 cookiesImportBusy = true
-                youtubeCookieStatus = if (language == "ar") "جارٍ استيراد الجلسة وتشفيرها..." else "Importing and encrypting session..."
+                youtubeCookieStatus = "جارٍ استيراد الجلسة وتشفيرها..."
                 runCatching {
                     withContext(Dispatchers.IO) {
                         YoutubeCookieStore.importCookieFile(context.applicationContext, uri)
                     }
                 }.onSuccess { count ->
                     youtubeCookieCount = count
-                    youtubeCookieStatus = if (language == "ar") "تم حفظ $count ملف Cookie محلياً بصورة مشفرة." else "$count cookies saved locally with encryption."
+                    youtubeCookieStatus = "تم حفظ $count ملف Cookie محلياً بصورة مشفرة."
                 }.onFailure { error ->
                     youtubeCookieStatus = friendlyError(error)
                 }
