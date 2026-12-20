@@ -41,6 +41,9 @@ internal object YouTubeFastSearch {
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
             setRequestProperty("X-YouTube-Client-Name", "1")
             setRequestProperty("X-YouTube-Client-Version", clientVersion)
+            YouTubeCookieStore.cookieHeaderFor(ENDPOINT)?.let {
+                setRequestProperty("Cookie", it)
+            }
         }
 
         try {
@@ -80,6 +83,9 @@ internal object YouTubeFastSearch {
             readTimeout = 8_000
             useCaches = true
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+            YouTubeCookieStore.cookieHeaderFor("https://www.youtube.com/")?.let {
+                setRequestProperty("Cookie", it)
+            }
         }
         val html = try {
             homepage.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
