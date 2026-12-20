@@ -2,6 +2,7 @@ package com.ohassnmusa.ytdownload.engine
 
 import android.content.SharedPreferences
 import android.net.Uri
+import com.ohassnmusa.ytdownload.CookieVault
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
