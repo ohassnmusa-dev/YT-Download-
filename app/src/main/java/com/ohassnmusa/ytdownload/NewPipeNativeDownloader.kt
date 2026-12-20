@@ -31,6 +31,7 @@ internal object NewPipeNativeDownloader {
             .connectTimeout(18, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
+            .cookieJar(YouTubeCookieStore.cookieJar)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
