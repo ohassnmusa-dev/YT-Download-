@@ -43,6 +43,8 @@ internal object CookieVault {
         return String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8)
     }
 
+    fun readForExtractor(prefs: SharedPreferences): String? = read(prefs)
+
     fun hasCookies(prefs: SharedPreferences) = prefs.contains(PREF_KEY)
     fun clear(prefs: SharedPreferences) { prefs.edit().remove(PREF_KEY).apply() }
 
