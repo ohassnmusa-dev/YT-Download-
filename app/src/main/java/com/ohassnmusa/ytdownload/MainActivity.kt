@@ -101,6 +101,37 @@ private const val DOWNLOAD_PROCESS_ID = "yt-download-active"
 private const val VIDEO_INFO_PROCESS_ID = "yt-video-info-active"
 private const val VIDEO_SEARCH_PROCESS_ID = "yt-video-search-active"
 
+/**
+ * Converts supported YouTube share URLs (including Shorts) into the canonical watch URL.
+ * Also accepts links copied without an explicit https:// prefix.
+ */
+private fun normalizeYouTubeVideoUrl(input: String): String? {
+    val raw = input.trim()
+    if (raw.isBlank()) return null
+    val candidate = when {
+        raw.startsWith("https://", true) || raw.startsWith("http://", true) -> raw
+        raw.startsWith("www.", true) || raw.startsWith("m.youtube.com/", true) ||
+            raw.startsWith("youtube.com/", true) || raw.startsWith("youtu.be/", true) ||
+            raw.startsWith("music.youtube.com/", true) -> "https://$raw"
+        else -> return null
+    }
+    val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+    val allowedHost = host == "youtu.be" || host == "youtube.com" ||
+        host.endsWith(".youtube.com") || host == "youtube-nocookie.com" ||
+        host.endsWith(".youtube-nocookie.com")
+    if (!allowedHost) return null
+
+    val path = uri.pathSegments
+    val id = when {
+        host == "youtu.be" -> path.firstOrNull()
+        path.firstOrNull() in setOf("shorts", "embed", "live", "v") -> path.getOrNull(1)
+        else -> uri.getQueryParameter("v")
+    }?.trim().orEmpty()
+    if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return null
+    return "https://www.youtube.com/watch?v=$id"
+}
+
 private data class QualityChoice(
     val height: Int,
     val label: String,
@@ -515,10 +546,12 @@ private fun YTDownloadScreen() {
 
     fun inspectVideo(input: String = url, showFormatsOnComplete: Boolean = false) {
         val queryOrUrl = input.trim()
-        val host = runCatching { Uri.parse(queryOrUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
-        val youtubeHosts = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com")
-        val isYoutubeLink = host in youtubeHosts
-        val looksLikeWebUrl = queryOrUrl.contains("://") || queryOrUrl.startsWith("www.", ignoreCase = true)
+        val normalizedYoutubeUrl = normalizeYouTubeVideoUrl(queryOrUrl)
+        val isYoutubeLink = normalizedYoutubeUrl != null
+        val looksLikeWebUrl = queryOrUrl.contains("://") || queryOrUrl.startsWith("www.", ignoreCase = true) ||
+            queryOrUrl.startsWith("youtube.com/", ignoreCase = true) ||
+            queryOrUrl.startsWith("m.youtube.com/", ignoreCase = true) ||
+            queryOrUrl.startsWith("youtu.be/", ignoreCase = true)
         if (!engineReady) { status = "محرك التنزيل لا يزال قيد التهيئة أو تعذر تشغيله."; return }
         if (queryOrUrl.length < 2) { status = "اكتب اسم فيديو أو ألصق رابط YouTube."; return }
         if (looksLikeWebUrl && !isYoutubeLink) {
@@ -573,12 +606,13 @@ private fun YTDownloadScreen() {
                     }
                     if (foundResults.isNotEmpty()) status = "ظهرت النتائج. يتم تجهيز معلوماتها مسبقاً في الخلفية..."
                 } else {
-                    val cached = prefetchedVideoInfo[queryOrUrl]
+                    val directVideoUrl = requireNotNull(normalizedYoutubeUrl)
+                    val cached = prefetchedVideoInfo[directVideoUrl]
                     val (info, found) = if (cached != null) {
                         cached
                     } else {
-                        status = "جارٍ فحص الفيديو واستخراج التنسيقات..."
-                        fetchVideoInfo(queryOrUrl, VIDEO_INFO_PROCESS_ID)
+                        status = "جارٍ فحص فيديو YouTube / Shorts واستخراج التنسيقات..."
+                        fetchVideoInfo(directVideoUrl, VIDEO_INFO_PROCESS_ID)
                     }
                     if (requestId != inspectRequestId) return@launch
                     video = info
