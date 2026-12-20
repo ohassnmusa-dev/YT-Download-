@@ -1212,6 +1212,12 @@ private fun YTDownloadScreen() {
                     }
                     "player" -> {
                         if (previewMode) {
+                            DisposableEffect(previewVideoUrl) {
+                                onDispose {
+                                    previewVideoView?.let { runCatching { it.stopPlayback() } }
+                                    previewVideoView = null
+                                }
+                            }
                             Column(Modifier.weight(1f).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(previewTitle, color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
                                 Box(
