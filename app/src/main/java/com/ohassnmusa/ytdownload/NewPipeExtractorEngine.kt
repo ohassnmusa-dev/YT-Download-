@@ -306,14 +306,23 @@ internal object NewPipeExtractorEngine {
 
         // If the Android extractor was rejected, try the anonymous embedded player.
         val fallback = extractVideoInfo(videoUrl)
-        val embedded = fallback.formats
-            .filter {
+        val compatible = { formats: List<NativeVideoFormat> ->
+            formats.filter {
                 it.height > 0 && it.vcodec != null && it.vcodec != "none" &&
                     it.acodec != null && it.acodec != "none" &&
                     it.suffix.lowercase(Locale.ROOT) in setOf("mp4", "m4v")
             }
-            .maxByOrNull { it.height }
-            ?: throw IllegalStateException("YouTube did not provide a compatible preview stream")
+        }
+        // The regular player may expose only adaptive video/audio pairs. Ask the embedded
+        // player separately for a progressive preview before declaring preview unsupported.
+        val embedded = compatible(fallback.formats).maxByOrNull { it.height }
+            ?: runCatching {
+                compatible(YoutubeWebEmbedExtractor.extractVideoInfo(videoUrl).formats)
+                    .maxByOrNull { it.height }
+            }.getOrNull()
+            ?: throw IllegalStateException(
+                "No progressive MP4 preview is available. The video may still have downloadable adaptive formats."
+            )
 
         if (embedded.formatId.startsWith("web:m:")) {
             return YoutubeWebEmbedExtractor.resolveStreams(videoUrl, embedded.formatId).single().url
@@ -334,9 +343,10 @@ internal object NewPipeExtractorEngine {
         // Keep the NewPipe result when available, but do not treat an audio-only result
         // as proof that YouTube has no video formats. Some player clients expose different
         // subsets of formats, so query the embedded player as a complementary source.
-        val info = runCatching {
+        val infoResult = runCatching {
             StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-        }.getOrNull()
+        }
+        val info = infoResult.getOrNull()
 
         if (info != null) {
             streamInfoCache[videoUrl] = System.currentTimeMillis() to info
@@ -402,10 +412,12 @@ internal object NewPipeExtractorEngine {
             .distinctBy { it.formatId }
 
         if (mergedFormats.isEmpty()) {
-            val cause = runCatching { StreamInfo.getInfo(ServiceList.YouTube, videoUrl) }.exceptionOrNull()
+            val cause = infoResult.exceptionOrNull()
             throw IllegalStateException(
                 "YouTube did not return usable video or audio formats. " +
-                    (cause?.message ?: "The available player clients returned no formats."),
+                    (embedded?.let { "The embedded player returned no compatible formats." }
+                        ?: cause?.message
+                        ?: "The available player clients returned no formats."),
                 cause
             )
         }
