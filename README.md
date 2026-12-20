@@ -1,3 +1,33 @@
+# YT Download
+
+Android YouTube downloader with a reference-style extraction and transfer pipeline.
+
+## Engine parity rebuild — work in progress
+
+The `engine-parity-rebuild` branch adds a layered engine while preserving the existing Compose UI:
+
+1. NewPipe Extractor 0.27.1 is the primary search and metadata/stream extractor.
+2. yt-dlp remains a fallback when NewPipe cannot produce usable direct stream URLs.
+3. Direct NewPipe streams are re-resolved immediately before transfer because signed media URLs expire.
+4. Direct transfers use an OkHttp worker that probes byte-range support, downloads up to four segments concurrently, persists completed segments, and falls back to sequential transfer when ranges are not supported.
+5. Separate video and audio streams are muxed with the bundled FFmpeg executable. Audio-only downloads are saved to the Music collection; video downloads go to Movies.
+6. Encrypted cookies from the app's existing cookie vault are passed to extractor requests for matching YouTube domains.
+
+This is a clean-room implementation of the reference's observable architecture. The reference APK also contains a private/custom remote API and PoToken service; their credentials and private server protocol are not copied. NewPipe's extractor can still be limited by YouTube changes, unavailable proof-of-origin tokens, region/account restrictions, or non-direct manifests. In those cases the app may use the yt-dlp fallback.
+
+## Current app features
+
+- Search YouTube or inspect a pasted YouTube link.
+- Available formats from 144p through 1080p, with up to three size-ranked choices per resolution when available.
+- Pause, resume, cancel, and recover tasks after restart.
+- Audio-only downloads and audio/video playback.
+- Dark/green styling, Arabic and English UI, and theme preferences.
+
+## Build and testing
+
+GitHub Actions builds an arm64-v8a debug APK for this branch. A successful CI build verifies compilation only; real device tests are still required for YouTube search, stream extraction, audio/video muxing, pausing, resuming, and segmented downloads.
+
+
 ## Version 1.6.0
 - Display each resolution label (1080p, 720p, 480p, 360p, 240p, 144p) in the format chooser.
 - Rebuild the video player when entering landscape and show a dedicated full-screen landscape layout.
