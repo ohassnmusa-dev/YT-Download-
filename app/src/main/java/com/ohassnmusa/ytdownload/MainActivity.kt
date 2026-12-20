@@ -685,6 +685,12 @@ private fun YTDownloadScreen() {
         }
     }
 
+    fun taskOutputBase(task: DownloadTask): File {
+        val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
+        val safeLabel = task.qualityLabel.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(32)
+        return File(downloadFolder(), "$safeTitle-$safeLabel-${task.id}")
+    }
+
     fun launchTask(task: DownloadTask) {
         if (task.state == "completed" || task.state == "cancelled" || downloadJobs[task.id]?.isActive == true) return
         task.pauseRequested.set(false)
@@ -700,54 +706,94 @@ private fun YTDownloadScreen() {
                         val folder = downloadFolder()
                         if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
                         val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
-                        val cf = CookieVault.temporaryFile(context, prefs)
-                        try {
-                            fun makeRequest(selector: String, outputSuffix: String): YoutubeDLRequest {
-                                return YoutubeDLRequest(task.sourceUrl).apply {
-                                    addOption("-f", selector)
-                                    addOption("-o", File(folder, "$safeTitle-${task.qualityLabel}$outputSuffix.%(ext)s").absolutePath)
-                                    addOption("--no-mtime")
-                                    addOption("--newline")
-                                    addOption("--no-playlist")
-                                    addOption("--windows-filenames")
-                                    addOption("--continue")
-                                    // Run independent HLS/DASH fragment transfers concurrently where supported.
-                                    addOption("--concurrent-fragments", "4")
-                                    if (cf != null) addOption("--cookies", cf.absolutePath)
+
+                        val nativeStream = task.formatSelector.startsWith("npv|") ||
+                            task.formatSelector.startsWith("npa|")
+                        if (nativeStream) {
+                            val outputBase = taskOutputBase(task)
+                            completedOutput = referenceDownloader.download(
+                                task.sourceUrl,
+                                task.formatSelector,
+                                outputBase,
+                                prefs
+                            ) { downloaded, total ->
+                                val effectiveTotal = if (total > 0L) total else task.estimatedBytes
+                                task.progress = if (effectiveTotal > 0L) {
+                                    (downloaded.toDouble() * 100.0 / effectiveTotal).toFloat().coerceIn(0f, 100f)
+                                } else {
+                                    0f
+                                }
+                                task.detail = if (total > 0L) {
+                                    "تنزيل HTTP مجزأ • ${formatSize(downloaded)} / ${formatSize(total)}"
+                                } else {
+                                    "تنزيل HTTP • ${formatSize(downloaded)}"
                                 }
                             }
-                            val progressCallback: (Float, Long, String) -> Unit = { pct, eta, line ->
-                                task.progress = pct.coerceIn(0f, 100f)
-                                task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130)
-                            }
+                        } else {
+                            if (!ytDlpFallbackReady) error("مسار yt-dlp الاحتياطي غير مهيأ")
+                            val cf = CookieVault.temporaryFile(context, prefs)
                             try {
-                                YoutubeDL.getInstance().execute(makeRequest(task.formatSelector, ""), task.id, progressCallback)
-                            } catch (first: Exception) {
-                                val message = first.message.orEmpty()
-                                if (!message.contains("Requested format is not available", ignoreCase = true)) throw first
-                                task.detail = "التنسيق المحدد لم يعد متاحاً؛ نجرب بديلاً للدقة نفسها..."
-                                task.progress = 0f
-                                val fallback = "bestvideo[height=${task.height}]+bestaudio/best[height=${task.height}]/best[height<=${task.height}]"
-                                YoutubeDL.getInstance().execute(makeRequest(fallback, "-fallback"), task.id, progressCallback)
+                                fun makeRequest(selector: String, outputSuffix: String): YoutubeDLRequest {
+                                    return YoutubeDLRequest(task.sourceUrl).apply {
+                                        addOption("-f", selector)
+                                        addOption("-o", File(folder, "$safeTitle-${task.qualityLabel}$outputSuffix.%(ext)s").absolutePath)
+                                        addOption("--no-mtime")
+                                        addOption("--newline")
+                                        addOption("--no-playlist")
+                                        addOption("--windows-filenames")
+                                        addOption("--continue")
+                                        addOption("--concurrent-fragments", "4")
+                                        if (cf != null) addOption("--cookies", cf.absolutePath)
+                                    }
+                                }
+                                val progressCallback: (Float, Long, String) -> Unit = { pct, eta, line ->
+                                    task.progress = pct.coerceIn(0f, 100f)
+                                    task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130)
+                                }
+                                try {
+                                    YoutubeDL.getInstance().execute(makeRequest(task.formatSelector, ""), task.id, progressCallback)
+                                } catch (first: Exception) {
+                                    val message = first.message.orEmpty()
+                                    if (!message.contains("Requested format is not available", ignoreCase = true)) throw first
+                                    task.detail = "التنسيق المحدد لم يعد متاحاً؛ نجرب بديلاً للدقة نفسها..."
+                                    task.progress = 0f
+                                    val fallback = "bestvideo[height=${task.height}]+bestaudio/best[height=${task.height}]/best[height<=${task.height}]"
+                                    YoutubeDL.getInstance().execute(makeRequest(fallback, "-fallback"), task.id, progressCallback)
+                                }
+                            } finally {
+                                cf?.delete()
                             }
-                        } finally { cf?.delete() }
-                        completedOutput = folder.listFiles()
-                            ?.filter { it.isFile && it.length() > 0L && it.name.startsWith(safeTitle + "-") && !it.name.endsWith(".part") }
-                            ?.maxByOrNull { it.lastModified() }
+                            completedOutput = folder.listFiles()
+                                ?.filter { it.isFile && it.length() > 0L && it.name.startsWith(safeTitle + "-") && !it.name.endsWith(".part") }
+                                ?.maxByOrNull { it.lastModified() }
+                        }
                     }
+
                     val stagedFile = completedOutput
                     if (stagedFile != null) {
-                        val published = runCatching { withContext(Dispatchers.IO) { publishVideoToGallery(stagedFile) } }.getOrNull()
-                        task.detail = if (published != null) "اكتمل التنزيل • محفوظ في Movies/YT Download" else "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
-                    } else {                        task.detail = "اكتمل التنزيل"
+                        val published = runCatching {
+                            withContext(Dispatchers.IO) { publishVideoToGallery(stagedFile) }
+                        }.getOrNull()
+                        task.detail = if (published != null) {
+                            "اكتمل التنزيل • محفوظ في Movies/YT Download"
+                        } else {
+                            "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
+                        }
+                    } else {
+                        task.detail = "اكتمل التنزيل"
                     }
                     task.progress = 100f
                     task.state = "completed"
                     saveCompletedHistory()
                     refreshFiles()
                 } catch (e: Exception) {
-                    if (task.pauseRequested.get()) { task.state = "paused"; task.detail = "متوقف مؤقتاً — يمكن الاستمرار" }
-                    else if (task.state != "cancelled") { task.state = "failed"; task.detail = friendlyError(e) }
+                    if (task.pauseRequested.get()) {
+                        task.state = "paused"
+                        task.detail = "متوقف مؤقتاً — يمكن الاستمرار"
+                    } else if (task.state != "cancelled") {
+                        task.state = "failed"
+                        task.detail = friendlyError(e)
+                    }
                     saveCompletedHistory()
                 }
             }
