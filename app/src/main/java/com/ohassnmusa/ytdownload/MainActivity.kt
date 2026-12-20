@@ -397,6 +397,7 @@ private fun YTDownloadScreen() {
         restoreCompletedHistory()
         try {
             withContext(Dispatchers.IO) {
+                ReferenceYoutubeEngine.initialize()
                 YoutubeDL.getInstance().init(context.applicationContext)
                 FFmpeg.getInstance().init(context.applicationContext)
             }
@@ -459,47 +460,63 @@ private fun YTDownloadScreen() {
                 if (!isYoutubeLink) {
                     status = "جارٍ البحث في YouTube..."
                     val foundResults = withContext(Dispatchers.IO) {
-                        val cf = CookieVault.temporaryFile(context, prefs)
-                        try {
-                            val request = YoutubeDLRequest("ytsearch6:$queryOrUrl").apply {
-                                addOption("--dump-single-json")
-                                addOption("--flat-playlist")
-                                addOption("--skip-download")
-                                addOption("--no-check-formats")
-                                addOption("--no-warnings")
-                                addOption("--ignore-errors")
-                                addOption("--playlist-end", "6")
-                                addOption("--socket-timeout", "12")
-                                addOption("--extractor-retries", "1")
-                                addOption("--retries", "1")
-                                if (cf != null) addOption("--cookies", cf.absolutePath)
+                        // Reference-style primary search: NewPipe's YouTube SearchExtractor.
+                        // Keep yt-dlp as a compatibility fallback until the stream pipeline is fully migrated.
+                        val nativeResults = runCatching {
+                            ReferenceYoutubeEngine.search(queryOrUrl, 6).map { item ->
+                                VideoSearchResult(
+                                    title = item.title,
+                                    url = item.url,
+                                    thumbnail = item.thumbnail,
+                                    uploader = item.uploader,
+                                    duration = item.durationSeconds
+                                )
                             }
-                            val response = YoutubeDL.getInstance().execute(request, VIDEO_SEARCH_PROCESS_ID)
-                            val root = JSONObject(response.out)
-                            val entries = root.optJSONArray("entries") ?: JSONArray()
-                            buildList {
-                                for (index in 0 until entries.length()) {
-                                    val entry = entries.optJSONObject(index) ?: continue
-                                    val id = entry.optString("id")
-                                    val rawUrl = entry.optString("webpage_url").takeIf { it.startsWith("http") }
-                                        ?: entry.optString("url").takeIf { it.startsWith("http") }
-                                    val videoUrl = rawUrl ?: if (id.isNotBlank()) "https://www.youtube.com/watch?v=$id" else ""
-                                    if (videoUrl.isBlank()) continue
-                                    val thumbnail = entry.optString("thumbnail").takeIf { it.startsWith("http") }
-                                        ?: entry.optJSONArray("thumbnails")?.let { thumbs ->
-                                            (0 until thumbs.length()).mapNotNull { thumbs.optJSONObject(it)?.optString("url")?.takeIf { value -> value.startsWith("http") } }.lastOrNull()
-                                        }
-                                    add(VideoSearchResult(
-                                        title = entry.optString("title", "YouTube video"),
-                                        url = videoUrl,
-                                        thumbnail = thumbnail,
-                                        uploader = entry.optString("uploader").ifBlank { entry.optString("channel") },
-                                        duration = entry.optInt("duration")
-                                    ))
+                        }.getOrDefault(emptyList())
+
+                        if (nativeResults.isNotEmpty()) nativeResults else {
+                            val cf = CookieVault.temporaryFile(context, prefs)
+                            try {
+                                val request = YoutubeDLRequest("ytsearch6:$queryOrUrl").apply {
+                                    addOption("--dump-single-json")
+                                    addOption("--flat-playlist")
+                                    addOption("--skip-download")
+                                    addOption("--no-check-formats")
+                                    addOption("--no-warnings")
+                                    addOption("--ignore-errors")
+                                    addOption("--playlist-end", "6")
+                                    addOption("--socket-timeout", "12")
+                                    addOption("--extractor-retries", "1")
+                                    addOption("--retries", "1")
+                                    if (cf != null) addOption("--cookies", cf.absolutePath)
                                 }
+                                val response = YoutubeDL.getInstance().execute(request, VIDEO_SEARCH_PROCESS_ID)
+                                val root = JSONObject(response.out)
+                                val entries = root.optJSONArray("entries") ?: JSONArray()
+                                buildList {
+                                    for (index in 0 until entries.length()) {
+                                        val entry = entries.optJSONObject(index) ?: continue
+                                        val id = entry.optString("id")
+                                        val rawUrl = entry.optString("webpage_url").takeIf { it.startsWith("http") }
+                                            ?: entry.optString("url").takeIf { it.startsWith("http") }
+                                        val videoUrl = rawUrl ?: if (id.isNotBlank()) "https://www.youtube.com/watch?v=$id" else ""
+                                        if (videoUrl.isBlank()) continue
+                                        val thumbnail = entry.optString("thumbnail").takeIf { it.startsWith("http") }
+                                            ?: entry.optJSONArray("thumbnails")?.let { thumbs ->
+                                                (0 until thumbs.length()).mapNotNull { thumbs.optJSONObject(it)?.optString("url")?.takeIf { value -> value.startsWith("http") } }.lastOrNull()
+                                            }
+                                        add(VideoSearchResult(
+                                            title = entry.optString("title", "YouTube video"),
+                                            url = videoUrl,
+                                            thumbnail = thumbnail,
+                                            uploader = entry.optString("uploader").ifBlank { entry.optString("channel") },
+                                            duration = entry.optInt("duration")
+                                        ))
+                                    }
+                                }
+                            } finally {
+                                cf?.delete()
                             }
-                        } finally {
-                            cf?.delete()
                         }
                     }
                     if (requestId != inspectRequestId) return@launch
