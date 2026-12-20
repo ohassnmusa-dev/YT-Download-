@@ -284,7 +284,7 @@ internal object NewPipeExtractorEngine {
     }
 
     /**
-     * Resolve a short-lived progressive MP4 stream for in-app preview. The URL is returned
+     * Resolve a short-lived progressive stream for in-app preview. The URL is returned
      * only to the caller's in-memory player state and is never written to preferences/history.
      */
     internal fun resolvePreviewStreamUrl(videoUrl: String): String {
@@ -299,7 +299,7 @@ internal object NewPipeExtractorEngine {
             ?.asSequence()
             ?.filter {
                 !it.isVideoOnly && it.isUrl && it.content.startsWith("http") &&
-                    it.format?.suffix?.lowercase(Locale.ROOT) in setOf("mp4", "m4v")
+                    !it.format?.suffix.isNullOrBlank()
             }
             ?.maxByOrNull { it.height }
         if (progressive != null) return progressive.content
@@ -310,7 +310,7 @@ internal object NewPipeExtractorEngine {
             formats.filter {
                 it.height > 0 && it.vcodec != null && it.vcodec != "none" &&
                     it.acodec != null && it.acodec != "none" &&
-                    it.suffix.lowercase(Locale.ROOT) in setOf("mp4", "m4v")
+                    it.suffix.isNotBlank()
             }
         }
         // The regular player may expose only adaptive video/audio pairs. Ask the embedded
@@ -321,7 +321,7 @@ internal object NewPipeExtractorEngine {
                     .maxByOrNull { it.height }
             }.getOrNull()
             ?: throw IllegalStateException(
-                "No progressive MP4 preview is available. The video may still have downloadable adaptive formats."
+                "No progressive preview stream is available. Downloadable adaptive video/audio formats may still be available."
             )
 
         if (embedded.formatId.startsWith("web:m:")) {
