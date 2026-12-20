@@ -236,7 +236,10 @@ internal object CookieVaultBridge {
 
         val values = raw.lineSequence()
             .map(String::trim)
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .filter { it.isNotEmpty() && (!it.startsWith("#") || it.startsWith("#HttpOnly_", ignoreCase = true)) }
+            .map { line ->
+                if (line.startsWith("#HttpOnly_", ignoreCase = true)) line.removePrefix("#HttpOnly_") else line
+            }
             .mapNotNull { line ->
                 val fields = line.split('\t')
                 if (fields.size < 7) return@mapNotNull null
