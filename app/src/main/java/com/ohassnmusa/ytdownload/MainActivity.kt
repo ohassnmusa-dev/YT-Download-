@@ -234,6 +234,9 @@ private fun YTDownloadScreen() {
     var progress by remember { mutableFloatStateOf(0f) }
     var progressLine by remember { mutableStateOf("") }
     var engineReady by remember { mutableStateOf(false) }
+    var referenceEngineReady by remember { mutableStateOf(false) }
+    var ytDlpFallbackReady by remember { mutableStateOf(false) }
+    val referenceDownloader = remember(context) { ReferenceDownloadEngine(context) }
     var engineVersion by remember { mutableStateOf("جارٍ التحقق...") }
     var files by remember { mutableStateOf<List<DownloadedFile>>(emptyList()) }
     val downloadTasks = remember { mutableStateListOf<DownloadTask>() }
@@ -469,24 +472,56 @@ private fun YTDownloadScreen() {
     }
     LaunchedEffect(Unit) {
         restoreCompletedHistory()
-        try {
+
+        val newPipeInit = runCatching {
+            withContext(Dispatchers.IO) { ReferenceYoutubeEngine.initialize(prefs) }
+        }
+        referenceEngineReady = newPipeInit.isSuccess
+
+        val ytDlpInit = runCatching {
             withContext(Dispatchers.IO) {
                 YoutubeDL.getInstance().init(context.applicationContext)
                 FFmpeg.getInstance().init(context.applicationContext)
             }
-            engineReady = true
-            engineVersion = withContext(Dispatchers.IO) {
-                YoutubeDL.getInstance().versionName(context.applicationContext) ?: "متاح"
-            }
-            status = "محرك التنزيل جاهز. ألصق رابطاً أو ابحث عن فيديو على YouTube."
-            refreshFiles()        } catch (e: Exception) {
-            status = "تعذر تهيئة محرك التنزيل: ${friendlyError(e)}"
-            engineVersion = "غير جاهز"
         }
+        ytDlpFallbackReady = ytDlpInit.isSuccess
+        engineReady = referenceEngineReady || ytDlpFallbackReady
+
+        val ytDlpVersion = if (ytDlpFallbackReady) {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    YoutubeDL.getInstance().versionName(context.applicationContext) ?: "available"
+                }
+            }.getOrDefault("available")
+        } else {
+            "fallback unavailable"
+        }
+
+        engineVersion = "NewPipe 0.27.1 • yt-dlp $ytDlpVersion"
+        status = if (engineReady) {
+            "محرك البحث والاستخراج جاهز. ألصق رابطاً أو ابحث عن فيديو على YouTube."
+        } else {
+            val error = newPipeInit.exceptionOrNull() ?: ytDlpInit.exceptionOrNull()
+            "تعذر تهيئة محركي الاستخراج: ${error?.let { friendlyError(it) } ?: "Unknown engine error"}"
+        }
+        refreshFiles()
     }
 
-    suspend fun fetchVideoInfo(videoUrl: String, processId: String): Pair<VideoInfo, List<QualityChoice>> =
+    suspend fun fetchVideoInfo(videoUrl: String, processId: String): Pair<AppVideoInfo, List<QualityChoice>> =
         withContext(Dispatchers.IO) {
+            if (referenceEngineReady) {
+                val nativeInfo = runCatching {
+                    ReferenceYoutubeEngine.getVideoInfo(videoUrl, prefs).toAppVideoInfo()
+                }.getOrNull()
+                if (nativeInfo?.formats?.any { it.directUrl != null } == true) {
+                    return@withContext nativeInfo to buildSmallestChoices(nativeInfo)
+                }
+            }
+
+            if (!ytDlpFallbackReady) {
+                error("تعذر استخراج بيانات الفيديو عبر NewPipe ولا يتوفر مسار احتياطي")
+            }
+
             val cf = CookieVault.temporaryFile(context, prefs)
             try {
                 val request = YoutubeDLRequest(videoUrl).apply {
@@ -500,8 +535,9 @@ private fun YTDownloadScreen() {
                     if (cf != null) addOption("--cookies", cf.absolutePath)
                 }
                 val response = YoutubeDL.getInstance().execute(request, processId)
-                val info = YoutubeDL.objectMapper.readValue(response.out, VideoInfo::class.java)
-                info to buildSmallestChoices(info)
+                val rawInfo = YoutubeDL.objectMapper.readValue(response.out, YtDlpVideoInfo::class.java)
+                val appInfo = rawInfo.toAppVideoInfo(videoUrl)
+                appInfo to buildSmallestChoices(appInfo)
             } finally {
                 cf?.delete()
             }
