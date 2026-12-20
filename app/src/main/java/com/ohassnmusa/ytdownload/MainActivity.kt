@@ -1751,7 +1751,7 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val audioCandidates = formats
         .filter {
             it.vcodec == "none" && it.acodec != null && it.acodec != "none" &&
-                it.formatId.isNotBlank() && it.suffix.lowercase(Locale.ROOT) in setOf("m4a", "mp4")
+                it.formatId.isNotBlank() && it.suffix.isNotBlank()
         }
         .distinctBy { it.formatId }
         .map { format -> Triple(format, estimateFormatSize(format, durationSeconds), format.abr) }
@@ -1767,8 +1767,7 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
         val candidates = formats
             .filter {
                 it.height == height && it.vcodec != null && it.vcodec != "none" &&
-                    it.formatId.isNotBlank() &&
-                    it.suffix.lowercase(Locale.ROOT) in setOf("mp4", "m4v")
+                    it.formatId.isNotBlank() && it.suffix.isNotBlank()
             }
             .mapNotNull { format ->
                 val videoSize = estimateFormatSize(format, durationSeconds)
