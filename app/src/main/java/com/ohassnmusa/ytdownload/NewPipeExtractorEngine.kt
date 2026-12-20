@@ -282,6 +282,51 @@ internal object NewPipeExtractorEngine {
             .toList()
     }
 
+    /**
+     * Resolve a short-lived progressive MP4 stream for in-app preview. The URL is returned
+     * only to the caller's in-memory player state and is never written to preferences/history.
+     */
+    internal fun resolvePreviewStreamUrl(videoUrl: String): String {
+        initialize()
+        val streamInfo = takeCachedStreamInfo(videoUrl) ?: runCatching {
+            StreamInfo.getInfo(ServiceList.YouTube, videoUrl).also {
+                streamInfoCache[videoUrl] = System.currentTimeMillis() to it
+            }
+        }.getOrNull()
+
+        val progressive = streamInfo?.videoStreams
+            ?.asSequence()
+            ?.filter {
+                !it.isVideoOnly && it.isUrl && it.content.startsWith("http") &&
+                    it.format?.suffix?.lowercase(Locale.ROOT) in setOf("mp4", "m4v")
+            }
+            ?.maxByOrNull { it.height }
+        if (progressive != null) return progressive.content
+
+        // If the Android extractor was rejected, try the anonymous embedded player.
+        val fallback = extractVideoInfo(videoUrl)
+        val embedded = fallback.formats
+            .filter {
+                it.height > 0 && it.vcodec != null && it.vcodec != "none" &&
+                    it.acodec != null && it.acodec != "none" &&
+                    it.suffix.lowercase(Locale.ROOT) in setOf("mp4", "m4v")
+            }
+            .maxByOrNull { it.height }
+            ?: throw IllegalStateException("YouTube did not provide a compatible preview stream")
+
+        if (embedded.formatId.startsWith("web:m:")) {
+            return YoutubeWebEmbedExtractor.resolveStreams(videoUrl, embedded.formatId).single().url
+        }
+
+        val refreshed = takeCachedStreamInfo(videoUrl)
+            ?: throw IllegalStateException("Preview stream is not available")
+        val itag = embedded.formatId.removePrefix("m:")
+        return refreshed.videoStreams.firstOrNull {
+            !it.isVideoOnly && (it.itag.toString() == itag || it.id == itag)
+        }?.content?.takeIf { it.startsWith("http") }
+            ?: throw IllegalStateException("Preview stream expired; retry the preview")
+    }
+
     internal fun extractVideoInfo(videoUrl: String): NativeVideoInfo {
         initialize()
         val info = try {
