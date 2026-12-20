@@ -1423,19 +1423,6 @@ private fun YTDownloadScreen() {
                                 }
 
                                 Text(tr("الفيديو", "Video"), color = accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                    listOf("High", "Moderate", "Low").forEach { tier ->
-                                        Text(
-                                            tier,
-                                            modifier = Modifier.weight(1f),
-                                            color = foreground,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                        )
-                                    }
-                                }
-
                                 listOf(1080, 720, 480, 360, 240, 144).forEach { height ->
                                     val rowChoices = choices.filter { it.height == height }
                                     val high = rowChoices.firstOrNull { it.label.endsWith("• High") }
@@ -1444,7 +1431,11 @@ private fun YTDownloadScreen() {
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text("${height}p", color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            listOf(high, moderate, low).forEach { choice ->
+                                            listOf(
+                                                "High" to high,
+                                                "Moderate" to moderate,
+                                                "Low" to low
+                                            ).forEach { (tier, choice) ->
                                                 Button(
                                                     onClick = {
                                                         choice?.let {
@@ -1463,7 +1454,7 @@ private fun YTDownloadScreen() {
                                                 ) {
                                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                                         Text(
-                                                            choice?.label?.substringAfter("•")?.trim() ?: "—",
+                                                            tier,
                                                             color = if (choice != null) foreground else mutedText,
                                                             fontSize = 9.sp,
                                                             fontWeight = FontWeight.Bold,
