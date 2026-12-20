@@ -32,6 +32,21 @@ internal object YoutubeWebEmbedExtractor {
         val streamingData: JSONObject
     )
 
+    fun resolvePreviewStream(videoUrl: String): String? {
+        val page = fetch(videoUrl)
+        val formats = page.streamingData.optJSONArray("formats") ?: return null
+        val candidates = (0 until formats.length()).mapNotNull { index ->
+            val item = formats.optJSONObject(index) ?: return@mapNotNull null
+            val mime = item.optString("mimeType")
+            if (!mime.startsWith("video/") || !mime.contains("codecs=") ||
+                !mime.contains("mp4a", ignoreCase = true)) return@mapNotNull null
+            val url = runCatching { resolveUrl(page.videoId, page.cpn, item) }.getOrNull()
+                ?: return@mapNotNull null
+            Triple(item.optInt("height", 0), item.optLong("bitrate", 0L), url)
+        }
+        return candidates.maxWithOrNull(compareBy<Triple<Int, Long, String>> { it.first }.thenBy { it.second })?.third
+    }
+
     fun extractVideoInfo(videoUrl: String): NativeVideoInfo {
         val page = fetch(videoUrl)
         val details = page.root.optJSONObject("videoDetails") ?: JSONObject()
