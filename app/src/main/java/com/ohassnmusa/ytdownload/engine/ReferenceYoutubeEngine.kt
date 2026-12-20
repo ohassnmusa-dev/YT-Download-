@@ -141,6 +141,12 @@ internal object ReferenceYoutubeEngine {
             }
     }
 
+    fun streamHeaders(cookies: SharedPreferences, url: String): Map<String, String> = buildMap {
+        put("User-Agent", USER_AGENT)
+        put("Referer", "https://www.youtube.com/")
+        CookieVaultBridge.headerFor(cookies, url)?.let { put("Cookie", it) }
+    }
+
     fun getVideoInfo(videoUrl: String, cookies: SharedPreferences): EngineVideoInfo {
         ensureInitialized(cookies)
         val info = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
@@ -219,7 +225,7 @@ internal object ReferenceYoutubeEngine {
  * Keeps cookie parsing separate from NewPipe's extractor adapter while reusing the app's
  * Android-Keystore encrypted cookie vault.
  */
-private object CookieVaultBridge {
+internal object CookieVaultBridge {
     fun headerFor(prefs: SharedPreferences, url: String): String? {
         val raw = CookieVault.readForExtractor(prefs) ?: return null
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
