@@ -1498,57 +1498,88 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val formats = info.formats
     val durationSeconds = info.duration.toLong()
 
-    // The audio section has exactly one choice: the smallest compatible audio-only stream.
-    val smallestAudio = formats
+    fun estimated(format: NativeVideoFormat) =
+        estimateFormatSize(format, durationSeconds)
+
+    // Audio-only downloads are direct stream downloads, so include every audio
+    // container NewPipe exposes (AAC/M4A, Opus/WebM, etc.). Do not restrict this
+    // display choice to the MP4 family.
+    val audioFormats = formats
         .filter {
-            it.vcodec == "none" && it.acodec != null && it.acodec != "none" &&
-                it.formatId.isNotBlank() && it.suffix.lowercase() in setOf("m4a", "mp4")
+            it.height == 0 && it.vcodec == "none" && it.acodec != null &&
+                it.acodec != "none" && it.formatId.startsWith("a:") &&
+                it.formatId.isNotBlank() && it.suffix.matches(Regex("[A-Za-z0-9]{2,5}"))
         }
         .distinctBy { it.formatId }
+
+    val smallestAudio = audioFormats.minWithOrNull(
+        compareBy<NativeVideoFormat> {
+            val size = estimated(it).bytes
+            if (size > 0L) size else Long.MAX_VALUE
+        }.thenBy { it.abr }
+    )?.let { it to estimated(it) }
+
+    // Separate video/audio streams can currently be muxed safely only for MP4
+    // video with M4A/MP4 audio. WebM/Opus audio remains available as audio-only,
+    // while progressive (already muxed) WebM video can be downloaded directly.
+    val compatibleMuxAudio = audioFormats
+        .filter { it.suffix.lowercase() in setOf("m4a", "mp4") }
         .minWithOrNull(
             compareBy<NativeVideoFormat> {
-                val estimate = estimateFormatSize(it, durationSeconds)
-                if (estimate.bytes > 0L) estimate.bytes else Long.MAX_VALUE
+                val size = estimated(it).bytes
+                if (size > 0L) size else Long.MAX_VALUE
             }.thenBy { it.abr }
-        )
-        ?.let { it to estimateFormatSize(it, durationSeconds) }
+        )?.let { it to estimated(it) }
 
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
         val candidates = formats
+            .asSequence()
             .filter {
                 it.height == height && it.vcodec != null && it.vcodec != "none" &&
                     it.formatId.isNotBlank() &&
-                    (it.suffix.lowercase() in setOf("mp4", "m4v") ||
-                        (it.suffix.lowercase() == "webm" && it.acodec != null && it.acodec != "none"))
+                    it.suffix.matches(Regex("[A-Za-z0-9]{2,5}"))
             }
             .mapNotNull { format ->
-                val videoEstimate = estimateFormatSize(format, durationSeconds)
-                val hasAudio = format.acodec != null && format.acodec != "none"
-                if (hasAudio) {
-                    QualityChoice(height, "${height}p", format.formatId, videoEstimate.bytes, videoEstimate.approximate)
-                } else {
-                    val audio = smallestAudio ?: return@mapNotNull null
-                    QualityChoice(
+                val size = estimated(format)
+                when {
+                    // Progressive/muxed formats are downloaded as-is, including WebM.
+                    format.formatId.startsWith("m:") -> QualityChoice(
                         height,
                         "${height}p",
-                        format.formatId + "+" + audio.first.formatId,
-                        videoEstimate.bytes + audio.second.bytes,
-                        videoEstimate.approximate || audio.second.approximate ||
-                            videoEstimate.bytes == 0L || audio.second.bytes == 0L
+                        format.formatId,
+                        size.bytes,
+                        size.approximate
                     )
+
+                    // Adaptive MP4 video-only streams require a compatible audio stream.
+                    format.formatId.startsWith("v:") &&
+                        format.suffix.lowercase() in setOf("mp4", "m4v") -> {
+                        val audio = compatibleMuxAudio ?: return@mapNotNull null
+                        QualityChoice(
+                            height,
+                            "${height}p",
+                            format.formatId + "+" + audio.first.formatId,
+                            size.bytes + audio.second.bytes,
+                            size.approximate || audio.second.approximate ||
+                                size.bytes <= 0L || audio.second.bytes <= 0L
+                        )
+                    }
+                    else -> null
                 }
             }
             .distinctBy { it.formatSelector }
-            .distinctBy {
-                if (it.estimatedBytes > 0L) "bytes:${it.estimatedBytes}" else "id:${it.formatSelector}"
-            }
+            // Important: do not deduplicate by file size. Different YouTube itags
+            // can legitimately report equal/rounded sizes; removing them hid formats.
             .sortedWith(
-                compareBy<QualityChoice> { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE }
-                    .thenBy { it.formatSelector }
+                compareBy<QualityChoice> {
+                    if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE
+                }.thenBy { it.formatSelector }
             )
+            .toList()
 
-        // Never duplicate a stream to fill a tier: unavailable levels remain disabled in the UI.
+        // Select three genuinely distinct stream choices where available.
+        // Never clone one stream merely to fill High / Moderate / Low.
         val selected = when {
             candidates.isEmpty() -> emptyList()
             candidates.size == 1 -> listOf("High" to candidates.last())
@@ -1567,13 +1598,13 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
         }
     }
 
-    smallestAudio?.let { (format, estimate) ->
+    smallestAudio?.let { (format, size) ->
         result += QualityChoice(
             0,
             "Audio • Smallest",
             format.formatId,
-            estimate.bytes,
-            estimate.approximate
+            size.bytes,
+            size.approximate
         )
     }
     return result
