@@ -1516,26 +1516,47 @@ private fun YTDownloadScreen() {
                             }
                         },
                         text = {
-                            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(1080, 720, 480, 360, 240, 144).forEach { height ->
-                                    val rowChoices = choices.filter { it.height == height }
-                                    if (rowChoices.isNotEmpty()) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text("${height}p", color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            rowChoices.forEach { choice ->
-                                                Button(onClick = { showFormatsDialog = false; startDownload(choice) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 3.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = panelColor)) {
-                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                        Text(choice.label.substringAfter("•", "متاح").trim(), color = foreground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                        Text((if (choice.approximateSize) "~" else "") + formatSize(choice.estimatedBytes), color = mutedText, fontSize = 9.sp)
-                                                    }
-                                                }                                            }
+                            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(tr("فيديو", "Video"), color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                val videoChoices = choices.filter { it.height > 0 }.sortedByDescending { it.height }
+                                videoChoices.chunked(3).forEach { rowChoices ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        rowChoices.forEach { choice ->
+                                            Button(
+                                                onClick = { showFormatsDialog = false; startDownload(choice) },
+                                                modifier = Modifier.weight(1f).height(76.dp),
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 7.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = panelColor),
+                                                shape = RoundedCornerShape(12.dp)
+                                            ) {
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    Text("${choice.height}p", color = foreground, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                                    Text((if (choice.approximateSize) "~" else "") + formatSize(choice.estimatedBytes), color = mutedText, fontSize = 10.sp)
+                                                }
                                             }
                                         }
+                                        repeat(3 - rowChoices.size) { Spacer(Modifier.weight(1f)) }
                                     }
                                 }
                                 val audioChoice = choices.firstOrNull { it.height == 0 }
-                                if (audioChoice != null) Button(onClick = { showFormatsDialog = false; startDownload(audioChoice) }, modifier = Modifier.fillMaxWidth()) { Text(tr("الصوت فقط • ", "Audio only • ") + formatSize(audioChoice.estimatedBytes)) }
+                                if (audioChoice != null) {
+                                    Divider(color = mutedText.copy(alpha = 0.24f))
+                                    Text(tr("صوت", "Audio"), color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Button(
+                                        onClick = { showFormatsDialog = false; startDownload(audioChoice) },
+                                        modifier = Modifier.fillMaxWidth().height(68.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = panelColor),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(tr("الصوت فقط", "Audio only"), color = foreground, fontWeight = FontWeight.Bold)
+                                            Text((if (audioChoice.approximateSize) "~" else "") + formatSize(audioChoice.estimatedBytes), color = mutedText, fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                                if (videoChoices.isEmpty() && audioChoice == null) {
+                                    Text(tr("لا توجد تنسيقات تنزيل متوافقة لهذا الفيديو.", "No compatible download formats are available."), color = mutedText)
+                                }
                             }
                         },
                         confirmButton = { TextButton(onClick = { showFormatsDialog = false }) { Text(tr("إغلاق", "Close")) } },
@@ -1558,24 +1579,23 @@ private fun YTDownloadScreen() {
 }
 
 private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
-    val formats = info.formats
     val durationSeconds = info.duration.toLong()
+    val formats = info.formats
 
-    // Use one smallest compatible audio stream for video-only formats. Pairing every
-    // language/bitrate audio track with every video stream was creating duplicate-looking rows.
-    val audioFormats = formats
+    // One smallest supported audio stream is shared by all video-only formats.
+    val audioCandidates = formats
         .filter {
             it.vcodec == "none" && it.acodec != null && it.acodec != "none" &&
-                it.formatId.isNotBlank() && it.suffix.lowercase() in setOf("m4a", "mp4")
+                it.formatId.isNotBlank() && it.suffix.lowercase(Locale.ROOT) in setOf("m4a", "mp4")
         }
-        .map { it to estimateFormatSize(it, durationSeconds) }
-        .distinctBy { it.first.formatId }
-        .sortedWith(
-            compareBy<Pair<NativeVideoFormat, FormatSizeEstimate>> {
-                if (it.second.bytes > 0L) it.second.bytes else Long.MAX_VALUE
-            }.thenBy { it.first.abr }
-        )
-    val smallestAudio = audioFormats.firstOrNull()
+        .distinctBy { it.formatId }
+        .map { format -> Triple(format, estimateFormatSize(format, durationSeconds), format.abr) }
+
+    val smallestAudio = audioCandidates.minWithOrNull(
+        compareBy<Triple<NativeVideoFormat, FormatSizeEstimate, Double>> {
+            if (it.second.bytes > 0L) it.second.bytes else Long.MAX_VALUE
+        }.thenBy { if (it.third > 0.0) it.third else Double.MAX_VALUE }
+    )
 
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
@@ -1583,60 +1603,50 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
             .filter {
                 it.height == height && it.vcodec != null && it.vcodec != "none" &&
                     it.formatId.isNotBlank() &&
-                    (it.suffix.lowercase() in setOf("mp4", "m4v") || (it.suffix.lowercase() == "webm" && it.acodec != null && it.acodec != "none"))
+                    it.suffix.lowercase(Locale.ROOT) in setOf("mp4", "m4v")
             }
             .mapNotNull { format ->
-                val videoEstimate = estimateFormatSize(format, durationSeconds)
+                val videoSize = estimateFormatSize(format, durationSeconds)
                 val hasAudio = format.acodec != null && format.acodec != "none"
-                if (hasAudio) {
-                    QualityChoice(
-                        height, "${height}p", format.formatId,
-                        videoEstimate.bytes, videoEstimate.approximate
-                    )
+                val choice = if (hasAudio) {
+                    QualityChoice(height, "${height}p", format.formatId, videoSize.bytes, videoSize.approximate)
                 } else {
                     val audio = smallestAudio ?: return@mapNotNull null
-                    val totalBytes = videoEstimate.bytes + audio.second.bytes
+                    val totalSize = if (videoSize.bytes > 0L && audio.second.bytes > 0L) {
+                        videoSize.bytes + audio.second.bytes
+                    } else {
+                        (videoSize.bytes + audio.second.bytes).takeIf { it > 0L } ?: 0L
+                    }
                     QualityChoice(
-                        height, "${height}p",
+                        height,
+                        "${height}p",
                         format.formatId + "+" + audio.first.formatId,
-                        totalBytes,
-                        videoEstimate.approximate || audio.second.approximate ||
-                            videoEstimate.bytes == 0L || audio.second.bytes == 0L
+                        totalSize,
+                        videoSize.approximate || audio.second.approximate || totalSize <= 0L
                     )
                 }
+                Triple(choice, format.tbr, format.formatId)
             }
-            .distinctBy { it.formatSelector }
-            .sortedBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE }
-            // If two different itags advertise the same byte size, do not show the
-            // same-looking size twice. Keep the first (smallest transfer) format.
-            .distinctBy { if (it.estimatedBytes > 0L) "bytes:" + it.estimatedBytes else "id:" + it.formatSelector }
 
-        val selected = when {
-            candidates.size <= 1 -> candidates
-            candidates.size == 2 -> listOf(candidates.last(), candidates.first())
-            else -> listOf(
-                candidates.last(),
-                candidates[candidates.size / 2],
-                candidates.first()
-            ).distinctBy { it.formatSelector }
-        }
-        selected.forEachIndexed { index, choice ->
-            val tier = when {
-                selected.size == 1 -> "Available"
-                selected.size == 2 && index == 0 -> "High"
-                selected.size == 2 -> "Low"
-                index == 0 -> "High"
-                index == 1 -> "Moderate"
-                else -> "Low"
-            }
-            result += choice.copy(label = "${height}p • $tier")
-        }
+        // Exactly one entry per resolution: minimum total transfer size. Unknown sizes sort
+        // after measured/estimated sizes; bitrate is only a tie-breaker, never the main selector.
+        val smallest = candidates.minWithOrNull(
+            compareBy<Triple<QualityChoice, Double, String>> {
+                if (it.first.estimatedBytes > 0L) it.first.estimatedBytes else Long.MAX_VALUE
+            }.thenBy {
+                if (it.second > 0.0) it.second else Double.MAX_VALUE
+            }.thenBy { it.third }
+        )
+        if (smallest != null) result += smallest.first
     }
 
     if (smallestAudio != null) {
         result += QualityChoice(
-            0, "Audio only", smallestAudio.first.formatId,
-            smallestAudio.second.bytes, smallestAudio.second.approximate
+            0,
+            "Audio only",
+            smallestAudio.first.formatId,
+            smallestAudio.second.bytes,
+            smallestAudio.second.approximate || smallestAudio.second.bytes <= 0L
         )
     }
     return result
