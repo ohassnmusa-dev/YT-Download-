@@ -182,12 +182,20 @@ internal object NewPipeNativeDownloader {
 
         val videoSuffix = video.format?.suffix.orEmpty().lowercase()
         val audioSuffix = audio.format?.suffix.orEmpty().lowercase()
-        require(videoSuffix in setOf("mp4", "m4v") && audioSuffix in setOf("m4a", "mp4")) {
-            "This video/audio container combination cannot be safely muxed on this device"
+        val mp4Pair = videoSuffix in setOf("mp4", "m4v") && audioSuffix in setOf("m4a", "mp4")
+        val webmVideoCodec = video.codec.orEmpty().lowercase()
+        val webmAudioCodec = audio.codec.orEmpty().lowercase()
+        val webmPair = videoSuffix == "webm" && audioSuffix == "webm" &&
+            (webmVideoCodec.contains("vp8") || webmVideoCodec.contains("vp9")) &&
+            (webmAudioCodec.contains("vorbis") ||
+                (android.os.Build.VERSION.SDK_INT >= 29 && webmAudioCodec.contains("opus")))
+        require(mp4Pair || webmPair) {
+            "This video/audio codec and container combination cannot be muxed on this Android version"
         }
-        val videoFile = File(folder, outputBase.name + ".video.mp4")
-        val audioFile = File(folder, outputBase.name + ".audio.m4a")
-        val output = File(folder, outputBase.name + ".mp4")
+        val outputSuffix = if (webmPair) "webm" else "mp4"
+        val videoFile = File(folder, outputBase.name + ".video." + videoSuffix)
+        val audioFile = File(folder, outputBase.name + ".audio." + audioSuffix)
+        val output = File(folder, outputBase.name + "." + outputSuffix)
         downloadUrl(video.content, videoFile, shouldStop, outputBase.absolutePath) { pct, eta, line ->
             onProgress(pct * 0.48f, eta, "Video • $line")
         }
@@ -195,7 +203,14 @@ internal object NewPipeNativeDownloader {
             onProgress(48f + pct * 0.48f, eta, "Audio • $line")
         }
         if (shouldStop()) throw InterruptedIOException("Download paused or cancelled")
-        muxMp4(videoFile, audioFile, output, shouldStop)
+        muxMp4(
+            videoFile,
+            audioFile,
+            output,
+            shouldStop,
+            if (webmPair) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+            else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+        )
         videoFile.delete()
         audioFile.delete()
         onProgress(100f, 0L, "NewPipe • complete")
@@ -473,7 +488,13 @@ internal object NewPipeNativeDownloader {
         }
     }
 
-    private fun muxMp4(videoFile: File, audioFile: File, output: File, shouldStop: () -> Boolean) {
+    private fun muxMp4(
+        videoFile: File,
+        audioFile: File,
+        output: File,
+        shouldStop: () -> Boolean,
+        outputFormat: Int = MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+    ) {
         val videoExtractor = MediaExtractor()
         val audioExtractor = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -482,7 +503,7 @@ internal object NewPipeNativeDownloader {
             audioExtractor.setDataSource(audioFile.absolutePath)
             val target = File(output.absolutePath + ".muxing")
             if (target.exists()) target.delete()
-            muxer = MediaMuxer(target.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            muxer = MediaMuxer(target.absolutePath, outputFormat)
             val videoTrack = findTrack(videoExtractor, "video/")
                 ?: throw IllegalStateException("Downloaded video has no supported video track")
             val audioTrack = findTrack(audioExtractor, "audio/")
