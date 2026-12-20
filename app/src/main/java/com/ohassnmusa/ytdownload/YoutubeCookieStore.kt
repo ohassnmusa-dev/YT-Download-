@@ -43,6 +43,9 @@ internal object YoutubeCookieStore {
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    private var cachedRecords: List<CookieRecord>? = null
+
     fun initialize(context: Context) {
         appContext = context.applicationContext
     }
@@ -72,6 +75,7 @@ internal object YoutubeCookieStore {
             "لم أجد Cookies صالحة لـ YouTube. استخدم Netscape cookies.txt أو JSON cookie export."
         }
         persist(records)
+        cachedRecords = records
         return records.size
     }
 
@@ -104,6 +108,7 @@ internal object YoutubeCookieStore {
         val context = appContext ?: return
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().remove(ENCRYPTED_VALUE).commit()
+        cachedRecords = emptyList()
         runCatching {
             val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
             keyStore.deleteEntry(KEY_ALIAS)
@@ -238,11 +243,13 @@ internal object YoutubeCookieStore {
         ) { "تعذر حفظ Cookies المشفرة" }
     }
 
+    @Synchronized
     private fun loadRecords(): List<CookieRecord> {
+        cachedRecords?.let { return it }
         val context = appContext ?: return emptyList()
         val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(ENCRYPTED_VALUE, null) ?: return emptyList()
-        return runCatching {
+        val loaded = runCatching {
             val packed = Base64.decode(stored, Base64.NO_WRAP)
             val buffer = ByteBuffer.wrap(packed)
             val ivLength = buffer.int
@@ -266,6 +273,8 @@ internal object YoutubeCookieStore {
             val now = System.currentTimeMillis() / 1000L
             result.filter { it.expiresAtSeconds <= 0L || it.expiresAtSeconds > now }
         }.getOrDefault(emptyList())
+        cachedRecords = loaded
+        return loaded
     }
 
     private fun getOrCreateKey(): SecretKey {
