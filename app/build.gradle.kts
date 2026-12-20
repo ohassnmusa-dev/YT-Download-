@@ -12,8 +12,8 @@ android {
         applicationId = "com.ohassnmusa.ytdownload"
         minSdk = 24
         targetSdk = 35
-        versionCode = 22
-        versionName = "2.0.8"
+        versionCode = 23
+        versionName = "2.0.9"
         ndk { abiFilters += "arm64-v8a" }
     }
 
