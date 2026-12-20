@@ -130,6 +130,29 @@ private data class AppVideoInfo(
     val formats: List<AppVideoFormat>?
 )
 
+private fun YtDlpVideoInfo.toAppVideoInfo(fallbackUrl: String) = AppVideoInfo(
+    title = title,
+    webpageUrl = webpageUrl?.takeIf { it.startsWith("http") } ?: fallbackUrl,
+    thumbnail = thumbnail,
+    uploader = uploader,
+    duration = duration,
+    formats = formats?.map { format ->
+        AppVideoFormat(
+            formatId = format.formatId.orEmpty(),
+            height = format.height,
+            vcodec = format.vcodec,
+            acodec = format.acodec,
+            fileSize = format.fileSize,
+            fileSizeApproximate = format.fileSizeApproximate,
+            tbr = format.tbr,
+            abr = format.abr,
+            directUrl = null,
+            extension = "mp4",
+            audioOnly = format.vcodec == "none"
+        )
+    }
+)
+
 private fun EngineVideoInfo.toAppVideoInfo() = AppVideoInfo(
     title = title,
     webpageUrl = webpageUrl,
