@@ -151,6 +151,7 @@ private fun YTDownloadScreen() {
     var video by remember { mutableStateOf<NativeVideoInfo?>(null) }
     var choices by remember { mutableStateOf<List<QualityChoice>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<VideoSearchResult>>(emptyList()) }
+    var loadingResultUrl by remember { mutableStateOf<String?>(null) }
     var refinedVideoMetadata by remember { mutableStateOf<VideoResCacheInfo?>(null) }
     var selectedVideoUrl by remember { mutableStateOf<String?>(null) }
     val newPipeRefreshJobs = remember { mutableMapOf<String, Job>() }
@@ -175,6 +176,7 @@ private fun YTDownloadScreen() {
     var selectedMedia by remember { mutableStateOf<DownloadedFile?>(null) }
     var audioIsPlaying by remember { mutableStateOf(false) }
     var videoIsPlaying by remember { mutableStateOf(true) }
+    var videoPreparing by remember { mutableStateOf(false) }
     var videoResumePosition by remember { mutableIntStateOf(0) }
     var videoPosition by remember { mutableIntStateOf(0) }
     var videoDuration by remember { mutableIntStateOf(0) }
@@ -192,10 +194,65 @@ private fun YTDownloadScreen() {
     var playerBrightness by remember { mutableFloatStateOf(0.75f) }
     var videoLandscape by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
+    val searchHistory = remember {
+        mutableStateListOf<String>().apply {
+            runCatching {
+                val json = JSONArray(prefs.getString("search_history", "[]") ?: "[]")
+                for (index in 0 until json.length()) {
+                    val term = json.optString(index).trim()
+                    if (term.isNotBlank() && !contains(term)) add(term)
+                }
+            }
+        }
+    }
+    var youtubeCookieCount by remember { mutableIntStateOf(0) }
+    var youtubeCookieStatus by remember { mutableStateOf("") }
+    var cookiesImportBusy by remember { mutableStateOf(false) }
+    val cookieImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                cookiesImportBusy = true
+                youtubeCookieStatus = tr("جارٍ استيراد الجلسة وتشفيرها...", "Importing and encrypting session...")
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        YoutubeCookieStore.importCookieFile(context.applicationContext, uri)
+                    }
+                }.onSuccess { count ->
+                    youtubeCookieCount = count
+                    youtubeCookieStatus = tr("تم حفظ $count ملف Cookie محلياً بصورة مشفرة.", "$count cookies saved locally with encryption.")
+                }.onFailure { error ->
+                    youtubeCookieStatus = friendlyError(error)
+                }
+                cookiesImportBusy = false
+            }
+        }
+    }
     var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "emerald") ?: "emerald") }
     var buttonColor by remember { mutableStateOf(prefs.getString("button_color", "green") ?: "green") }
     var language by remember { mutableStateOf(prefs.getString("language", "ar") ?: "ar") }
     fun tr(ar: String, en: String) = if (language == "ar") ar else en
+
+    LaunchedEffect(Unit) {
+        YoutubeCookieStore.initialize(context.applicationContext)
+        youtubeCookieCount = withContext(Dispatchers.IO) { YoutubeCookieStore.cookieCount() }
+    }
+
+    fun saveSearchHistoryTerm(raw: String) {
+        val term = raw.trim()
+        if (term.isBlank() || normalizeYouTubeDirectUrl(term) != null ||
+            term.contains("://") || term.startsWith("www.", ignoreCase = true)) return
+        val updated = (listOf(term) + searchHistory.filterNot { it.equals(term, ignoreCase = true) }).take(15)
+        searchHistory.clear()
+        searchHistory.addAll(updated)
+        val json = JSONArray()
+        updated.forEach(json::put)
+        prefs.edit().putString("search_history", json.toString()).apply()
+    }
+
+    fun clearSearchHistory() {
+        searchHistory.clear()
+        prefs.edit().remove("search_history").apply()
+    }
 
     val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
     val pageBackground = if (selectedTheme == "light") Color(0xFFF3F7F4) else when (selectedTheme) { "ocean" -> Color(0xFF071321); "purple" -> Color(0xFF130D1D); else -> Background }
@@ -515,16 +572,19 @@ private fun YTDownloadScreen() {
 
     fun inspectVideo(input: String = url, showFormatsOnComplete: Boolean = false) {
         val queryOrUrl = input.trim()
-        val host = runCatching { Uri.parse(queryOrUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
-        val youtubeHosts = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com")
-        val isYoutubeLink = host in youtubeHosts
-        val looksLikeWebUrl = queryOrUrl.contains("://") || queryOrUrl.startsWith("www.", ignoreCase = true)
+        val normalizedVideoUrl = normalizeYouTubeDirectUrl(queryOrUrl)
+        val isYoutubeLink = normalizedVideoUrl != null
+        val looksLikeWebUrl = queryOrUrl.contains("://") || queryOrUrl.startsWith("www.", ignoreCase = true) ||
+            queryOrUrl.startsWith("youtube.com/", ignoreCase = true) ||
+            queryOrUrl.startsWith("m.youtube.com/", ignoreCase = true) ||
+            queryOrUrl.startsWith("youtu.be/", ignoreCase = true)
         if (!engineReady) { status = "محرك التنزيل لا يزال قيد التهيئة أو تعذر تشغيله."; return }
         if (queryOrUrl.length < 2) { status = "اكتب اسم فيديو أو ألصق رابط YouTube."; return }
         if (looksLikeWebUrl && !isYoutubeLink) {
             status = "يدعم البحث والتحميل روابط YouTube فقط."
             return
         }
+        if (!isYoutubeLink) saveSearchHistoryTerm(queryOrUrl)
 
         inspectRequestId += 1
         val requestId = inspectRequestId
@@ -532,7 +592,7 @@ private fun YTDownloadScreen() {
         busy = true
         video = null
         choices = emptyList()
-        searchResults = emptyList()
+        if (!showFormatsOnComplete) searchResults = emptyList()
         if (!isYoutubeLink) {
             selectedVideoUrl = null
             refinedVideoMetadata = null
@@ -573,12 +633,13 @@ private fun YTDownloadScreen() {
                     }
                     if (foundResults.isNotEmpty()) status = "ظهرت النتائج. يتم تجهيز معلوماتها مسبقاً في الخلفية..."
                 } else {
-                    val cached = prefetchedVideoInfo[queryOrUrl]
+                    val directVideoUrl = requireNotNull(normalizedVideoUrl)
+                    val cached = prefetchedVideoInfo[directVideoUrl]
                     val (info, found) = if (cached != null) {
                         cached
                     } else {
-                        status = "جارٍ فحص الفيديو واستخراج التنسيقات..."
-                        fetchVideoInfo(queryOrUrl, VIDEO_INFO_PROCESS_ID)
+                        status = "جارٍ فحص فيديو YouTube / Shorts واستخراج التنسيقات..."
+                        fetchVideoInfo(directVideoUrl, VIDEO_INFO_PROCESS_ID)
                     }
                     if (requestId != inspectRequestId) return@launch
                     video = info
@@ -597,7 +658,34 @@ private fun YTDownloadScreen() {
                     openFormatsAfterInspect = false
                 }
             } finally {
-                if (requestId == inspectRequestId) busy = false
+                if (requestId == inspectRequestId) {
+                    busy = false
+                    loadingResultUrl = null
+                }
+            }
+        }
+    }
+
+    fun openSearchResult(result: VideoSearchResult) {
+        url = result.url
+        loadingResultUrl = result.url
+        val immediateMetadata = YoutubeLinkRefresher.cached(result.url)
+            ?: VideoResCacheInfo(result.url, result.title, result.uploader, result.thumbnail, result.duration, System.currentTimeMillis())
+        refinedVideoMetadata = immediateMetadata
+        refreshNewPipeMetadata(result.url, immediateMetadata)
+        scope.launch {
+            prefetchJobs[result.url]?.join()
+            val prepared = prefetchedVideoInfo[result.url]
+            if (prepared != null) {
+                video = prepared.first
+                choices = prepared.second
+                openFormatsAfterInspect = false
+                showFormatsDialog = prepared.second.isNotEmpty()
+                status = if (prepared.second.isEmpty()) tr("لم تتوفر صيغ لهذا الفيديو", "No formats are available for this video") else tr("تم تجهيز الفيديو. اختر الجودة.", "Video ready. Choose quality.")
+                busy = false
+                loadingResultUrl = null
+            } else {
+                inspectVideo(result.url, true)
             }
         }
     }
@@ -822,8 +910,39 @@ private fun YTDownloadScreen() {
                                     value = url, onValueChange = { url = it }, modifier = Modifier.fillMaxWidth(),
                                     placeholder = { Text(tr("رابط YouTube أو اسم الفيديو...", "YouTube link or video title...")) },
                                     leadingIcon = { Icon(Icons.Default.Link, null, tint = accent) },
-                                    singleLine = true, shape = RoundedCornerShape(16.dp)
+                                    singleLine = true, shape = RoundedCornerShape(16.dp),
+                                    keyboardOptions = androidx.compose.ui.text.input.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                                    keyboardActions = androidx.compose.ui.text.input.KeyboardActions(onSearch = { inspectVideo() })
                                 )
+                                if (searchResults.isEmpty() && !busy && video == null && searchHistory.isNotEmpty()) {
+                                    Card(
+                                        colors = CardDefaults.cardColors(containerColor = pageBackground),
+                                        shape = RoundedCornerShape(16.dp)
+                                    ) {
+                                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(tr("سجل البحث", "Search history"), color = mutedText, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                                IconButton(onClick = { clearSearchHistory() }) {
+                                                    Icon(Icons.Default.Delete, contentDescription = tr("مسح السجل", "Clear history"), tint = mutedText)
+                                                }
+                                            }
+                                            searchHistory.forEach { term ->
+                                                Row(
+                                                    Modifier.fillMaxWidth().clickable {
+                                                        url = term
+                                                        inspectVideo(term)
+                                                    }.padding(vertical = 7.dp, horizontal = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text("◷", color = mutedText, fontSize = 21.sp)
+                                                    Spacer(Modifier.width(12.dp))
+                                                    Text(term, color = foreground, modifier = Modifier.weight(1f), maxLines = 1)
+                                                    Text("↖", color = mutedText, fontSize = 18.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 Button(
                                     onClick = { inspectVideo() }, enabled = !busy && engineReady,
                                     modifier = Modifier.fillMaxWidth().height(54.dp),
@@ -843,34 +962,7 @@ private fun YTDownloadScreen() {
                                 searchResults.forEach { result ->
                                     Card(
                                         modifier = Modifier.fillMaxWidth().clickable {
-                                            url = result.url
-                                            val immediateMetadata = YoutubeLinkRefresher.cached(result.url)
-                                                ?: VideoResCacheInfo(result.url, result.title, result.uploader, result.thumbnail, result.duration, System.currentTimeMillis())
-                                            refinedVideoMetadata = immediateMetadata
-                                            refreshNewPipeMetadata(result.url, immediateMetadata)
-                                            val cached = prefetchedVideoInfo[result.url]
-                                            if (cached != null) {                                                video = cached.first
-                                                choices = cached.second
-                                                openFormatsAfterInspect = false
-                                                showFormatsDialog = cached.second.isNotEmpty()
-                                                status = "تم تجهيز الفيديو مسبقاً. اختر الجودة."
-                                            } else {
-                                                busy = true
-                                                status = "جارٍ إكمال تجهيز بيانات هذه النتيجة..."
-                                                scope.launch {
-                                                    prefetchJobs[result.url]?.join()
-                                                    val prepared = prefetchedVideoInfo[result.url]
-                                                    if (prepared != null) {
-                                                        video = prepared.first
-                                                        choices = prepared.second
-                                                        showFormatsDialog = prepared.second.isNotEmpty()
-                                                        status = "تم تجهيز الفيديو مسبقاً. اختر الجودة."
-                                                        busy = false
-                                                    } else {
-                                                        inspectVideo(result.url, true)
-                                                    }
-                                                }
-                                            }
+                                            openSearchResult(result)
                                         },
                                         colors = CardDefaults.cardColors(containerColor = panelColor),
                                         shape = RoundedCornerShape(16.dp)
@@ -889,6 +981,13 @@ private fun YTDownloadScreen() {
                                                 if (result.uploader.isNotBlank()) Text(result.uploader, color = mutedText, fontSize = 11.sp, maxLines = 1)
                                                 if (result.duration > 0) Text(formatDuration(result.duration), color = mutedText, fontSize = 10.sp)
                                                 Text(tr("اختيار وتحميل", "Select & download"), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            IconButton(onClick = { openSearchResult(result) }) {
+                                                if (loadingResultUrl == result.url) {
+                                                    CircularProgressIndicator(Modifier.size(25.dp), color = accent, strokeWidth = 2.dp)
+                                                } else {
+                                                    Icon(Icons.Default.Download, contentDescription = tr("تنزيل", "Download"), tint = accent)
+                                                }
                                             }
                                         }
                                     }
@@ -1054,6 +1153,7 @@ private fun YTDownloadScreen() {
                                                 videoPosition = videoResumePosition
                                                 videoDuration = 0
                                                 videoIsPlaying = true
+                                                videoPreparing = true
                                                 showPlayerControls = true
                                                 showBrightnessPanel = false
                                                 playerLocked = false
@@ -1136,11 +1236,18 @@ private fun YTDownloadScreen() {
                                                 setVideoURI(mediaFile.uri)
                                                 setOnPreparedListener { player ->
                                                     activeVideoPlayer = player
+                                                    videoPreparing = false
                                                     videoDuration = player.duration
                                                     videoResumePosition = if (videoResumePosition > 0) videoResumePosition else prefs.getInt("resume_${mediaFile.uri}", 0)
                                                     if (videoResumePosition > 0) seekTo(videoResumePosition)
                                                     runCatching { player.playbackParams = player.playbackParams.setSpeed(videoSpeed) }
                                                     if (videoIsPlaying) start() else pause()
+                                                }
+                                                setOnErrorListener { _, _, _ ->
+                                                    videoPreparing = false
+                                                    videoIsPlaying = false
+                                                    showPlayerControls = true
+                                                    false
                                                 }
                                                 setOnCompletionListener {
                                                     videoIsPlaying = false
@@ -1153,6 +1260,18 @@ private fun YTDownloadScreen() {
                                         },
                                         modifier = Modifier.fillMaxSize()
                                     )
+                                }
+                                if (videoPreparing) {
+                                    Column(
+                                        Modifier.align(Alignment.Center)
+                                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                                            .padding(horizontal = 22.dp, vertical = 18.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CircularProgressIndicator(color = accent, strokeWidth = 3.dp)
+                                        Text(tr("جارٍ تجهيز الفيديو...", "Preparing video..."), color = Color.White, fontSize = 12.sp)
+                                    }
                                 }
                                 if (playerLocked) {
                                     IconButton(
@@ -1270,6 +1389,57 @@ private fun YTDownloadScreen() {
                         Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)                    ) {
                         Text(tr("الإعدادات", "Settings"), color = foreground, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(tr("تسجيل الدخول إلى YouTube", "YouTube sign-in session"), color = foreground, fontWeight = FontWeight.Bold)
+                                Text(
+                                    tr(
+                                        "استورد ملف cookies.txt أو JSON. تُحفظ الجلسة مشفرة محلياً باستخدام Android Keystore وتُستخدم مع طلبات YouTube المطابقة فقط.",
+                                        "Import a Netscape cookies.txt or JSON export. The session is encrypted locally using Android Keystore and sent only with matching YouTube requests."
+                                    ),
+                                    color = mutedText,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    if (youtubeCookieCount > 0) tr("جلسة محفوظة • $youtubeCookieCount Cookies", "Session saved • $youtubeCookieCount cookies")
+                                    else tr("لا توجد جلسة Cookies محفوظة", "No cookie session stored"),
+                                    color = if (youtubeCookieCount > 0) accent else mutedText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Button(
+                                    onClick = { cookieImportLauncher.launch(arrayOf("*/*")) },
+                                    enabled = !cookiesImportBusy,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)
+                                ) {
+                                    if (cookiesImportBusy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                                    else Icon(Icons.Default.Link, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (cookiesImportBusy) tr("جارٍ الاستيراد...", "Importing...") else tr("استيراد ملف Cookies", "Import cookies file"))
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        YoutubeCookieStore.clear()
+                                        youtubeCookieCount = 0
+                                        youtubeCookieStatus = tr("تم حذف جلسة YouTube المحلية.", "Local YouTube session deleted.")
+                                    },
+                                    enabled = youtubeCookieCount > 0 && !cookiesImportBusy,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Delete, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(tr("حذف بيانات تسجيل الدخول", "Delete sign-in data"))
+                                }
+                                if (youtubeCookieStatus.isNotBlank()) Text(youtubeCookieStatus, color = mutedText, fontSize = 11.sp)
+                                Text(
+                                    tr("لا ترفع ملف Cookies إلى GitHub أو تشاركه. حذف الجلسة هنا يزيل النسخة المشفرة ومفتاحها المحلي.",
+                                        "Never upload or share your cookie file. Deleting the session removes the encrypted copy and its local key."),
+                                    color = mutedText,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(tr("محرك التنزيل", "Download engine"), color = foreground, fontWeight = FontWeight.Bold)
@@ -1316,7 +1486,7 @@ private fun YTDownloadScreen() {
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("YT Download • Version 2.0.0", color = mutedText, fontSize = 12.sp)
+                                Text("YT Download • Version 2.0.6", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Button(onClick = {
                                     runCatching {
