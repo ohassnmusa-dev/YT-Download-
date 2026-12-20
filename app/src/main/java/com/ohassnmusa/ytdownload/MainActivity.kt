@@ -948,8 +948,8 @@ private fun YTDownloadScreen() {
                                     placeholder = { Text(tr("رابط YouTube أو اسم الفيديو...", "YouTube link or video title...")) },
                                     leadingIcon = { Icon(Icons.Default.Link, null, tint = accent) },
                                     singleLine = true, shape = RoundedCornerShape(16.dp),
-                                    keyboardOptions = androidx.compose.ui.text.input.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                                    keyboardActions = androidx.compose.ui.text.input.KeyboardActions(onSearch = { inspectVideo() })
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { inspectVideo() })
                                 )
                                 if (searchResults.isEmpty() && !busy && video == null && searchHistory.isNotEmpty()) {
                                     Card(
