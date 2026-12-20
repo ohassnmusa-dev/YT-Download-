@@ -197,13 +197,16 @@ internal object NewPipeExtractorEngine {
 
     private fun probeContentLength(url: String): Long {
         if (!url.startsWith("https://") && !url.startsWith("http://")) return 0L
-        val request = HttpRequest.Builder()
+        val requestBuilder = HttpRequest.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
             .header("Range", "bytes=0-0")
             .header("Accept-Encoding", "identity")
             .get()
-            .build()
+        YoutubeCookieStore.cookieHeaderFor(url).takeIf { it.isNotBlank() }?.let {
+            requestBuilder.header("Cookie", it)
+        }
+        val request = requestBuilder.build()
         return runCatching {
             sizeProbeClient.newCall(request).execute().use { response ->
                 response.header("Content-Range")
