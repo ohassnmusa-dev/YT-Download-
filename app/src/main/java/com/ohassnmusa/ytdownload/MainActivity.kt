@@ -815,7 +815,11 @@ private fun YTDownloadScreen() {
         task.state = "pausing"
         task.detail = "جارٍ إيقاف العملية لحفظ الجزء المنزّل..."
         saveCompletedHistory()
-        scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
+        if (task.formatSelector.startsWith("npv|") || task.formatSelector.startsWith("npa|")) {
+            downloadJobs[task.id]?.cancel()
+        } else {
+            scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
+        }
     }
 
     fun resumeTask(task: DownloadTask) {
@@ -829,7 +833,12 @@ private fun YTDownloadScreen() {
         task.state = "cancelled"
         task.detail = "تم إلغاء التنزيل"
         saveCompletedHistory()
-        scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
+        if (task.formatSelector.startsWith("npv|") || task.formatSelector.startsWith("npa|")) {
+            downloadJobs[task.id]?.cancel()
+            referenceDownloader.cancel(taskOutputBase(task), deletePartialData = true)
+        } else {
+            scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
+        }
     }
     fun cancelDownload() {
         // Invalidate the request before stopping native processes so late results cannot repaint the screen.
