@@ -1374,32 +1374,114 @@ private fun YTDownloadScreen() {
                         onDismissRequest = { showFormatsDialog = false },
                         title = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AsyncImage(model = video?.thumbnail, contentDescription = "Video thumbnail", modifier = Modifier.fillMaxWidth().height(150.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                AsyncImage(
+                                    model = video?.thumbnail,
+                                    contentDescription = "Video thumbnail",
+                                    modifier = Modifier.fillMaxWidth().height(150.dp),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                )
                                 Text(video?.title ?: tr("الفيديو", "Video"), color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
-                                Text(tr("اختر الدقة والجودة", "Choose resolution and quality"), color = mutedText, fontSize = 13.sp)
+                                Text(tr("اختر تنسيق الصوت أو جودة الفيديو", "Choose audio format or video quality"), color = mutedText, fontSize = 13.sp)
                             }
                         },
                         text = {
-                            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(
+                                Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(tr("الصوت", "Audio"), color = accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                val audioChoice = choices.firstOrNull { it.height == 0 }
+                                Button(
+                                    onClick = {
+                                        audioChoice?.let {
+                                            showFormatsDialog = false
+                                            startDownload(it)
+                                        }
+                                    },
+                                    enabled = audioChoice != null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = panelColor,
+                                        disabledContainerColor = panelColor.copy(alpha = 0.45f),
+                                        disabledContentColor = mutedText
+                                    )
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(tr("أصغر تنسيق", "Smallest format"), color = if (audioChoice != null) foreground else mutedText, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            audioChoice?.let { (if (it.approximateSize) "~" else "") + formatSize(it.estimatedBytes) }
+                                                ?: tr("غير متاح", "Unavailable"),
+                                            color = mutedText,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+
+                                Text(tr("الفيديو", "Video"), color = accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    listOf("High", "Moderate", "Low").forEach { tier ->
+                                        Text(
+                                            tier,
+                                            modifier = Modifier.weight(1f),
+                                            color = foreground,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                    }
+                                }
+
                                 listOf(1080, 720, 480, 360, 240, 144).forEach { height ->
                                     val rowChoices = choices.filter { it.height == height }
-                                    if (rowChoices.isNotEmpty()) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text("${height}p", color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            rowChoices.forEach { choice ->
-                                                Button(onClick = { showFormatsDialog = false; startDownload(choice) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 3.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = panelColor)) {
+                                    val high = rowChoices.firstOrNull { it.label.endsWith("• High") }
+                                    val moderate = rowChoices.firstOrNull { it.label.endsWith("• Moderate") }
+                                    val low = rowChoices.firstOrNull { it.label.endsWith("• Low") }
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text("${height}p", color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                            listOf(high, moderate, low).forEach { choice ->
+                                                Button(
+                                                    onClick = {
+                                                        choice?.let {
+                                                            showFormatsDialog = false
+                                                            startDownload(it)
+                                                        }
+                                                    },
+                                                    enabled = choice != null,
+                                                    modifier = Modifier.weight(1f),
+                                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = panelColor,
+                                                        disabledContainerColor = panelColor.copy(alpha = 0.35f),
+                                                        disabledContentColor = mutedText
+                                                    )
+                                                ) {
                                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                        Text(choice.label.substringAfter("•", "متاح").trim(), color = foreground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                        Text((if (choice.approximateSize) "~" else "") + formatSize(choice.estimatedBytes), color = mutedText, fontSize = 9.sp)
+                                                        Text(
+                                                            choice?.label?.substringAfter("•")?.trim() ?: "—",
+                                                            color = if (choice != null) foreground else mutedText,
+                                                            fontSize = 9.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1
+                                                        )
+                                                        Text(
+                                                            choice?.let { (if (it.approximateSize) "~" else "") + formatSize(it.estimatedBytes) }
+                                                                ?: tr("غير متاح", "Unavailable"),
+                                                            color = mutedText,
+                                                            fontSize = 8.sp,
+                                                            maxLines = 1
+                                                        )
                                                     }
-                                                }                                            }
+                                                }
                                             }
                                         }
                                     }
                                 }
-                                val audioChoice = choices.firstOrNull { it.height == 0 }
-                                if (audioChoice != null) Button(onClick = { showFormatsDialog = false; startDownload(audioChoice) }, modifier = Modifier.fillMaxWidth()) { Text(tr("الصوت فقط • ", "Audio only • ") + formatSize(audioChoice.estimatedBytes)) }
                             }
                         },
                         confirmButton = { TextButton(onClick = { showFormatsDialog = false }) { Text(tr("إغلاق", "Close")) } },
@@ -1425,21 +1507,20 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
     val formats = info.formats
     val durationSeconds = info.duration.toLong()
 
-    // Use one smallest compatible audio stream for video-only formats. Pairing every
-    // language/bitrate audio track with every video stream was creating duplicate-looking rows.
-    val audioFormats = formats
+    // The audio section has exactly one choice: the smallest compatible audio-only stream.
+    val smallestAudio = formats
         .filter {
             it.vcodec == "none" && it.acodec != null && it.acodec != "none" &&
                 it.formatId.isNotBlank() && it.suffix.lowercase() in setOf("m4a", "mp4")
         }
-        .map { it to estimateFormatSize(it, durationSeconds) }
-        .distinctBy { it.first.formatId }
-        .sortedWith(
-            compareBy<Pair<NativeVideoFormat, FormatSizeEstimate>> {
-                if (it.second.bytes > 0L) it.second.bytes else Long.MAX_VALUE
-            }.thenBy { it.first.abr }
+        .distinctBy { it.formatId }
+        .minWithOrNull(
+            compareBy<NativeVideoFormat> {
+                val estimate = estimateFormatSize(it, durationSeconds)
+                if (estimate.bytes > 0L) estimate.bytes else Long.MAX_VALUE
+            }.thenBy { it.abr }
         )
-    val smallestAudio = audioFormats.firstOrNull()
+        ?.let { it to estimateFormatSize(it, durationSeconds) }
 
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
@@ -1447,60 +1528,61 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
             .filter {
                 it.height == height && it.vcodec != null && it.vcodec != "none" &&
                     it.formatId.isNotBlank() &&
-                    (it.suffix.lowercase() in setOf("mp4", "m4v") || (it.suffix.lowercase() == "webm" && it.acodec != null && it.acodec != "none"))
+                    (it.suffix.lowercase() in setOf("mp4", "m4v") ||
+                        (it.suffix.lowercase() == "webm" && it.acodec != null && it.acodec != "none"))
             }
             .mapNotNull { format ->
                 val videoEstimate = estimateFormatSize(format, durationSeconds)
                 val hasAudio = format.acodec != null && format.acodec != "none"
                 if (hasAudio) {
-                    QualityChoice(
-                        height, "${height}p", format.formatId,
-                        videoEstimate.bytes, videoEstimate.approximate
-                    )
+                    QualityChoice(height, "${height}p", format.formatId, videoEstimate.bytes, videoEstimate.approximate)
                 } else {
                     val audio = smallestAudio ?: return@mapNotNull null
-                    val totalBytes = videoEstimate.bytes + audio.second.bytes
                     QualityChoice(
-                        height, "${height}p",
+                        height,
+                        "${height}p",
                         format.formatId + "+" + audio.first.formatId,
-                        totalBytes,
+                        videoEstimate.bytes + audio.second.bytes,
                         videoEstimate.approximate || audio.second.approximate ||
                             videoEstimate.bytes == 0L || audio.second.bytes == 0L
                     )
                 }
             }
             .distinctBy { it.formatSelector }
-            .sortedBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE }
-            // If two different itags advertise the same byte size, do not show the
-            // same-looking size twice. Keep the first (smallest transfer) format.
-            .distinctBy { if (it.estimatedBytes > 0L) "bytes:" + it.estimatedBytes else "id:" + it.formatSelector }
-
-        val selected = when {
-            candidates.size <= 1 -> candidates
-            candidates.size == 2 -> listOf(candidates.last(), candidates.first())
-            else -> listOf(
-                candidates.last(),
-                candidates[candidates.size / 2],
-                candidates.first()
-            ).distinctBy { it.formatSelector }
-        }
-        selected.forEachIndexed { index, choice ->
-            val tier = when {
-                selected.size == 1 -> "Available"
-                selected.size == 2 && index == 0 -> "High"
-                selected.size == 2 -> "Low"
-                index == 0 -> "High"
-                index == 1 -> "Moderate"
-                else -> "Low"
+            .distinctBy {
+                if (it.estimatedBytes > 0L) "bytes:${it.estimatedBytes}" else "id:${it.formatSelector}"
             }
+            .sortedWith(
+                compareBy<QualityChoice> { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE }
+                    .thenBy { it.formatSelector }
+            )
+
+        // Never duplicate a stream to fill a tier: unavailable levels remain disabled in the UI.
+        val selected = when {
+            candidates.isEmpty() -> emptyList()
+            candidates.size == 1 -> listOf("High" to candidates.last())
+            candidates.size == 2 -> listOf(
+                "High" to candidates.last(),
+                "Low" to candidates.first()
+            )
+            else -> listOf(
+                "High" to candidates.last(),
+                "Moderate" to candidates[candidates.size / 2],
+                "Low" to candidates.first()
+            )
+        }
+        selected.forEach { (tier, choice) ->
             result += choice.copy(label = "${height}p • $tier")
         }
     }
 
-    if (smallestAudio != null) {
+    smallestAudio?.let { (format, estimate) ->
         result += QualityChoice(
-            0, "Audio only", smallestAudio.first.formatId,
-            smallestAudio.second.bytes, smallestAudio.second.approximate
+            0,
+            "Audio • Smallest",
+            format.formatId,
+            estimate.bytes,
+            estimate.approximate
         )
     }
     return result
