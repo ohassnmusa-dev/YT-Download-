@@ -212,14 +212,14 @@ private fun YTDownloadScreen() {
         if (uri != null) {
             scope.launch {
                 cookiesImportBusy = true
-                youtubeCookieStatus = tr("جارٍ استيراد الجلسة وتشفيرها...", "Importing and encrypting session...")
+                youtubeCookieStatus = if (language == "ar") "جارٍ استيراد الجلسة وتشفيرها..." else "Importing and encrypting session..."
                 runCatching {
                     withContext(Dispatchers.IO) {
                         YoutubeCookieStore.importCookieFile(context.applicationContext, uri)
                     }
                 }.onSuccess { count ->
                     youtubeCookieCount = count
-                    youtubeCookieStatus = tr("تم حفظ $count ملف Cookie محلياً بصورة مشفرة.", "$count cookies saved locally with encryption.")
+                    youtubeCookieStatus = if (language == "ar") "تم حفظ $count ملف Cookie محلياً بصورة مشفرة." else "$count cookies saved locally with encryption."
                 }.onFailure { error ->
                     youtubeCookieStatus = friendlyError(error)
                 }
@@ -951,7 +951,7 @@ private fun YTDownloadScreen() {
                                 ) {
                                     Icon(Icons.Default.Download, contentDescription = null)
                                     Spacer(Modifier.width(8.dp))
-                                    Text(if (busy) tr("جارٍ البحث أو الفحص...", "Searching or checking...") else if (url.trim().contains("://") || url.trim().startsWith("www.", ignoreCase = true)) tr("فحص الرابط", "Check link") else tr("بحث في YouTube", "Search YouTube"), color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text(if (busy) tr("جارٍ البحث أو الفحص...", "Searching or checking...") else if (normalizeYouTubeDirectUrl(url.trim()) != null) tr("فحص الرابط", "Check link") else tr("بحث في YouTube", "Search YouTube"), color = Color.White, fontWeight = FontWeight.Bold)
                                 }
                                 Text(status, color = mutedText, fontSize = 12.sp)
                             }
