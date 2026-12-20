@@ -81,8 +81,11 @@ import androidx.compose.ui.unit.sp
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
-import com.yausername.youtubedl_android.mapper.VideoFormat
-import com.yausername.youtubedl_android.mapper.VideoInfo
+import com.yausername.youtubedl_android.mapper.VideoFormat as YtDlpVideoFormat
+import com.yausername.youtubedl_android.mapper.VideoInfo as YtDlpVideoInfo
+import com.ohassnmusa.ytdownload.engine.EngineVideoInfo
+import com.ohassnmusa.ytdownload.engine.ReferenceYoutubeEngine
+import com.ohassnmusa.ytdownload.engine.ReferenceDownloadEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,10 +107,58 @@ private const val DOWNLOAD_PROCESS_ID = "yt-download-active"
 private const val VIDEO_INFO_PROCESS_ID = "yt-video-info-active"
 private const val VIDEO_SEARCH_PROCESS_ID = "yt-video-search-active"
 
+private data class AppVideoFormat(
+    val formatId: String,
+    val height: Int,
+    val vcodec: String?,
+    val acodec: String?,
+    val fileSize: Long,
+    val fileSizeApproximate: Long,
+    val tbr: Double,
+    val abr: Double,
+    val directUrl: String?,
+    val extension: String,
+    val audioOnly: Boolean
+)
+
+private data class AppVideoInfo(
+    val title: String?,
+    val webpageUrl: String?,
+    val thumbnail: String?,
+    val uploader: String?,
+    val duration: Int,
+    val formats: List<AppVideoFormat>?
+)
+
+private fun EngineVideoInfo.toAppVideoInfo() = AppVideoInfo(
+    title = title,
+    webpageUrl = webpageUrl,
+    thumbnail = thumbnail,
+    uploader = uploader,
+    duration = durationSeconds,
+    formats = formats.map { format ->
+        val bitrateKbps = format.bitrateBitsPerSecond / 1000.0
+        AppVideoFormat(
+            formatId = format.formatId,
+            height = format.height,
+            vcodec = format.vcodec,
+            acodec = format.acodec,
+            fileSize = format.sizeBytes,
+            fileSizeApproximate = 0L,
+            tbr = if (format.audioOnly) 0.0 else bitrateKbps,
+            abr = if (format.audioOnly) bitrateKbps else 0.0,
+            directUrl = format.directUrl,
+            extension = format.extension,
+            audioOnly = format.audioOnly
+        )
+    }
+)
+
 private data class QualityChoice(
     val height: Int,
     val label: String,
-    val formatSelector: String,    val estimatedBytes: Long,
+    val formatSelector: String,
+    val estimatedBytes: Long,
     val approximateSize: Boolean = false
 )
 
@@ -147,10 +198,10 @@ private fun YTDownloadScreen() {
     var page by remember { mutableStateOf("home") }
     var url by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("ألصق رابط فيديو YouTube للبدء") }
-    var video by remember { mutableStateOf<VideoInfo?>(null) }
+    var video by remember { mutableStateOf<AppVideoInfo?>(null) }
     var choices by remember { mutableStateOf<List<QualityChoice>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<VideoSearchResult>>(emptyList()) }
-    val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<VideoInfo, List<QualityChoice>>>() }
+    val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<AppVideoInfo, List<QualityChoice>>>() }
     val prefetchJobs = remember { mutableMapOf<String, Job>() }
     val prefetchSemaphore = remember { Semaphore(3) }
     var openFormatsAfterInspect by remember { mutableStateOf(false) }
@@ -1329,48 +1380,78 @@ private fun YTDownloadScreen() {
     }
 }
 
-private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
+private fun buildSmallestChoices(info: AppVideoInfo): List<QualityChoice> {
     val formats = info.formats ?: return emptyList()
     val durationSeconds = info.duration.toLong()
 
-    // Prefer audio formats with a measurable size. When YouTube omits size metadata,
-    // use yt-dlp's bestaudio selector rather than hiding otherwise valid video resolutions.
     val audioFormats = formats
-        .filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && !it.formatId.isNullOrBlank() }
+        .filter {
+            (it.audioOnly || it.vcodec == "none") &&
+                it.acodec != null && it.acodec != "none" && it.formatId.isNotBlank()
+        }
         .map { it to estimateFormatSize(it, durationSeconds) }
+
     val smallestAudio = audioFormats
-        .filter { it.second.bytes > 0 }
-        .minByOrNull { it.second.bytes }
+        .filter { it.second.bytes > 0L || it.first.directUrl != null }
+        .minByOrNull { if (it.second.bytes > 0L) it.second.bytes else Long.MAX_VALUE }
 
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
         val candidates = formats
-            .filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() }
+            .filter {
+                !it.audioOnly && it.height == height &&
+                    it.vcodec != null && it.vcodec != "none" && it.formatId.isNotBlank()
+            }
             .mapNotNull { format ->
                 val videoEstimate = estimateFormatSize(format, durationSeconds)
                 val hasAudio = format.acodec != null && format.acodec != "none"
                 val selectorAndSize = when {
-                    hasAudio -> Triple(format.formatId!!, videoEstimate.bytes, videoEstimate.approximate || videoEstimate.bytes == 0L)
+                    format.directUrl != null && hasAudio -> Triple(
+                        "npv|${format.formatId}|",
+                        videoEstimate.bytes,
+                        videoEstimate.approximate || videoEstimate.bytes == 0L
+                    )
+                    format.directUrl != null && smallestAudio?.first?.directUrl != null -> Triple(
+                        "npv|${format.formatId}|${smallestAudio.first.formatId}",
+                        videoEstimate.bytes + smallestAudio.second.bytes,
+                        videoEstimate.approximate || smallestAudio.second.approximate ||
+                            videoEstimate.bytes == 0L || smallestAudio.second.bytes == 0L
+                    )
+                    format.directUrl != null -> return@mapNotNull null
+                    hasAudio -> Triple(
+                        format.formatId,
+                        videoEstimate.bytes,
+                        videoEstimate.approximate || videoEstimate.bytes == 0L
+                    )
                     smallestAudio != null -> Triple(
                         "${format.formatId}+${smallestAudio.first.formatId}",
                         videoEstimate.bytes + smallestAudio.second.bytes,
-                        videoEstimate.approximate || smallestAudio.second.approximate || videoEstimate.bytes == 0L
+                        videoEstimate.approximate || smallestAudio.second.approximate ||
+                            videoEstimate.bytes == 0L
                     )
-                    audioFormats.isNotEmpty() -> Triple(
-                        "${format.formatId}+bestaudio",
-                        0L,
-                        true
-                    )
+                    audioFormats.isNotEmpty() -> Triple("${format.formatId}+bestaudio", 0L, true)
                     else -> return@mapNotNull null
                 }
-                QualityChoice(height, "${height}p", selectorAndSize.first, selectorAndSize.second, selectorAndSize.third)
+                QualityChoice(
+                    height = height,
+                    label = "${height}p",
+                    formatSelector = selectorAndSize.first,
+                    estimatedBytes = selectorAndSize.second,
+                    approximateSize = selectorAndSize.third
+                )
             }
             .distinctBy { it.formatSelector }
-            .sortedWith(compareBy<QualityChoice> { if (it.estimatedBytes > 0L) 0 else 1 }.thenBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE })
+            .sortedWith(
+                compareBy<QualityChoice> { if (it.estimatedBytes > 0L) 0 else 1 }
+                    .thenBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE }
+            )
 
         val selected = when {
-            candidates.size <= 3 -> candidates.sortedByDescending { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MIN_VALUE }
-            else -> listOf(candidates.last(), candidates[candidates.size / 2], candidates.first()).distinctBy { it.formatSelector }
+            candidates.size <= 3 -> candidates.sortedByDescending {
+                if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MIN_VALUE
+            }
+            else -> listOf(candidates.last(), candidates[candidates.size / 2], candidates.first())
+                .distinctBy { it.formatSelector }
         }
 
         selected.forEachIndexed { index, choice ->
@@ -1385,17 +1466,31 @@ private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
             result += choice.copy(label = "${height}p • $tier")
         }
     }
+
+    val audioChoice = smallestAudio?.let { (format, estimate) ->
+        val selector = if (format.directUrl != null) "npa|${format.formatId}" else format.formatId
+        QualityChoice(
+            height = 0,
+            label = "Audio",
+            formatSelector = selector,
+            estimatedBytes = estimate.bytes,
+            approximateSize = estimate.approximate || estimate.bytes == 0L
+        )
+    }
+    if (audioChoice != null) result += audioChoice
     return result
 }
 
-private fun estimateFormatSize(format: VideoFormat, durationSeconds: Long): FormatSizeEstimate {
-    val exactSize = format.fileSize.takeIf { it > 0 } ?: format.fileSizeApproximate.takeIf { it > 0 }
+private fun estimateFormatSize(format: AppVideoFormat, durationSeconds: Long): FormatSizeEstimate {
+    val exactSize = format.fileSize.takeIf { it > 0L }
+        ?: format.fileSizeApproximate.takeIf { it > 0L }
     if (exactSize != null) return FormatSizeEstimate(exactSize, false)
 
-    val bitrateKbps = format.tbr.takeIf { it > 0 } ?: format.abr.takeIf { it > 0 }
-    if (bitrateKbps != null && durationSeconds > 0) {
-        val estimated = (bitrateKbps.toDouble() * 1000.0 / 8.0 * durationSeconds).toLong()
-        if (estimated > 0) return FormatSizeEstimate(estimated, true)
+    val bitrateKbps = (if (format.audioOnly || format.vcodec == "none") format.abr else format.tbr)
+        .takeIf { it > 0.0 }
+    if (bitrateKbps != null && durationSeconds > 0L) {
+        val estimated = (bitrateKbps * 1000.0 / 8.0 * durationSeconds).toLong()
+        if (estimated > 0L) return FormatSizeEstimate(estimated, true)
     }
     return FormatSizeEstimate(0L, true)
 }
