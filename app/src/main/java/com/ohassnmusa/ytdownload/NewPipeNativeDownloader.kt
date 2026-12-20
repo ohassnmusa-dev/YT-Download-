@@ -274,12 +274,15 @@ internal object NewPipeNativeDownloader {
 
         // Probe byte-range support before starting parallel transfers. YouTube may return
         // a normal 200 response for some signed URLs; those always use the safe serial path.
-        val probe = Request.Builder()
+        val probeBuilder = Request.Builder()
             .url(mediaUrl)
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
             .header("Range", "bytes=0-0")
             .header("Accept-Encoding", "identity")
-            .build()
+        YoutubeCookieStore.cookieHeaderFor(mediaUrl).takeIf { it.isNotBlank() }?.let {
+            probeBuilder.header("Cookie", it)
+        }
+        val probe = probeBuilder.build()
         var totalBytes = -1L
         var supportsRanges = false
         executeTracked(cancellationKey, probe) { response ->
