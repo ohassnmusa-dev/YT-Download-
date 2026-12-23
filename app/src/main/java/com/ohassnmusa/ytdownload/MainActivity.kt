@@ -78,11 +78,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yausername.ffmpeg.FFmpeg
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
-import com.yausername.youtubedl_android.mapper.VideoFormat
-import com.yausername.youtubedl_android.mapper.VideoInfo
+import com.ohassnmusa.ytdownload.NativeVideoInfo
+import com.ohassnmusa.ytdownload.NativeVideoFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,6 +100,37 @@ private val Muted = Color(0xFFA5B2AA)
 private const val DOWNLOAD_PROCESS_ID = "yt-download-active"
 private const val VIDEO_INFO_PROCESS_ID = "yt-video-info-active"
 private const val VIDEO_SEARCH_PROCESS_ID = "yt-video-search-active"
+
+/**
+ * Converts supported YouTube share URLs (including Shorts) into the canonical watch URL.
+ * Also accepts links copied without an explicit https:// prefix.
+ */
+private fun normalizeYouTubeVideoUrl(input: String): String? {
+    val raw = input.trim()
+    if (raw.isBlank()) return null
+    val candidate = when {
+        raw.startsWith("https://", true) || raw.startsWith("http://", true) -> raw
+        raw.startsWith("www.", true) || raw.startsWith("m.youtube.com/", true) ||
+            raw.startsWith("youtube.com/", true) || raw.startsWith("youtu.be/", true) ||
+            raw.startsWith("music.youtube.com/", true) -> "https://$raw"
+        else -> return null
+    }
+    val uri = runCatching { Uri.parse(candidate) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+    val allowedHost = host == "youtu.be" || host == "youtube.com" ||
+        host.endsWith(".youtube.com") || host == "youtube-nocookie.com" ||
+        host.endsWith(".youtube-nocookie.com")
+    if (!allowedHost) return null
+
+    val path = uri.pathSegments
+    val id = when {
+        host == "youtu.be" -> path.firstOrNull()
+        path.firstOrNull() in setOf("shorts", "embed", "live", "v") -> path.getOrNull(1)
+        else -> uri.getQueryParameter("v")
+    }?.trim().orEmpty()
+    if (!id.matches(Regex("[A-Za-z0-9_-]{11}"))) return null
+    return "https://www.youtube.com/watch?v=$id"
+}
 
 private data class QualityChoice(
     val height: Int,
@@ -125,12 +153,16 @@ private data class DownloadedFile(val file: File, val uri: Uri = Uri.fromFile(fi
 
 private class DownloadTask(
     val id: String, val title: String, val thumbnail: String?, val sourceUrl: String,
-    val formatSelector: String, val qualityLabel: String, val estimatedBytes: Long, val height: Int
+    val formatSelector: String, val qualityLabel: String, val estimatedBytes: Long, val height: Int,
+    val approximateSize: Boolean = false
 ) {
     var state by mutableStateOf("queued")
     var progress by mutableFloatStateOf(0f)
+    var elapsedSeconds by mutableLongStateOf(0L)
     var detail by mutableStateOf("في قائمة الانتظار")
+    var outputUri by mutableStateOf<String?>(null)
     val pauseRequested = AtomicBoolean(false)
+    val cancelRequested = AtomicBoolean(false)
 }
 
 class MainActivity : ComponentActivity() {
@@ -147,11 +179,16 @@ private fun YTDownloadScreen() {
     var page by remember { mutableStateOf("home") }
     var url by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("ألصق رابط فيديو YouTube للبدء") }
-    var video by remember { mutableStateOf<VideoInfo?>(null) }
+    var video by remember { mutableStateOf<NativeVideoInfo?>(null) }
     var choices by remember { mutableStateOf<List<QualityChoice>>(emptyList()) }
     var searchResults by remember { mutableStateOf<List<VideoSearchResult>>(emptyList()) }
-    val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<VideoInfo, List<QualityChoice>>>() }
+    var refinedVideoMetadata by remember { mutableStateOf<VideoResCacheInfo?>(null) }
+    var selectedVideoUrl by remember { mutableStateOf<String?>(null) }
+    val newPipeRefreshJobs = remember { mutableMapOf<String, Job>() }
+    val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<NativeVideoInfo, List<QualityChoice>>>() }
     val prefetchJobs = remember { mutableMapOf<String, Job>() }
+    val loadingSearchResultUrls = remember { mutableStateMapOf<String, Boolean>() }
+    var preparingSearchResultTitle by remember { mutableStateOf<String?>(null) }
     val prefetchSemaphore = remember { Semaphore(3) }
     var openFormatsAfterInspect by remember { mutableStateOf(false) }
     var inspectRequestId by remember { mutableIntStateOf(0) }
@@ -187,26 +224,12 @@ private fun YTDownloadScreen() {
     var activeAudioUri by remember { mutableStateOf<Uri?>(null) }
     var playerBrightness by remember { mutableFloatStateOf(0.75f) }
     var videoLandscape by remember { mutableStateOf(false) }
-    var updating by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("yt_download_preferences", android.content.Context.MODE_PRIVATE) }
     var selectedTheme by remember { mutableStateOf(prefs.getString("theme", "emerald") ?: "emerald") }
     var buttonColor by remember { mutableStateOf(prefs.getString("button_color", "green") ?: "green") }
     var language by remember { mutableStateOf(prefs.getString("language", "ar") ?: "ar") }
     fun tr(ar: String, en: String) = if (language == "ar") ar else en
 
-    var cookieStatus by remember { mutableStateOf(if (CookieVault.hasCookies(prefs)) tr("ملف Cookies محفوظ ومشفّر", "Encrypted cookies saved") else tr("لم تتم إضافة Cookies", "No cookies imported")) }
-    val cookieLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            try {
-                withContext(Dispatchers.IO) {
-                    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Cannot read file")
-                    require(raw.contains("# Netscape HTTP Cookie File") || raw.contains("# HTTP Cookie File")) { "Invalid cookies.txt format" }
-                    CookieVault.save(prefs, raw)
-                }
-                cookieStatus = tr("تم حفظ Cookies مشفّرة.", "Cookies encrypted and saved.")
-            } catch (e: Exception) { cookieStatus = friendlyError(e) }
-        }
-    }
     val accent = when (selectedTheme) { "ocean" -> Color(0xFF269DFF); "purple" -> Color(0xFFB388FF); "light" -> Color(0xFF168A55); else -> Color(0xFF00C781) }
     val pageBackground = if (selectedTheme == "light") Color(0xFFF3F7F4) else when (selectedTheme) { "ocean" -> Color(0xFF071321); "purple" -> Color(0xFF130D1D); else -> Background }
     val panelColor = if (selectedTheme == "light") Color.White else when (selectedTheme) { "ocean" -> Color(0xFF10263D); "purple" -> Color(0xFF251936); else -> SurfaceDark }
@@ -220,6 +243,31 @@ private fun YTDownloadScreen() {
         "YT Download"
     )
 
+    fun taskOutputBaseName(task: DownloadTask): String {
+        val safeTitle = task.title.replace(Regex("""[\\/:*?"<>|]"""), "_").take(120)
+        val safeQuality = task.qualityLabel.replace(' ', '_').replace('•', '-')
+        return "${safeTitle}-${safeQuality}-${task.id.takeLast(8)}"
+    }
+
+    fun taskOutputBaseFile(task: DownloadTask): File =
+        File(downloadFolder(), taskOutputBaseName(task))
+
+    fun cleanupTaskOutput(task: DownloadTask) {
+        task.outputUri?.let { reference ->
+            runCatching {
+                if (reference.startsWith("content://")) {
+                    context.contentResolver.delete(Uri.parse(reference), null, null)
+                } else {
+                    File(reference).delete()
+                }
+            }
+        }
+        val prefix = taskOutputBaseName(task)
+        downloadFolder().listFiles()
+            ?.filter { it.name == prefix || it.name.startsWith("$prefix.") }
+            ?.forEach { runCatching { it.delete() } }
+    }
+
     fun saveCompletedHistory() {
         // Persist every task so paused/queued downloads survive process death and device restarts.
         val history = JSONArray()
@@ -232,10 +280,13 @@ private fun YTDownloadScreen() {
                 put("formatSelector", task.formatSelector)
                 put("qualityLabel", task.qualityLabel)
                 put("estimatedBytes", task.estimatedBytes)
+                put("approximateSize", task.approximateSize)
                 put("height", task.height)
+                put("elapsedSeconds", task.elapsedSeconds)
                 put("detail", task.detail)
                 put("state", task.state)
                 put("progress", task.progress.toDouble())
+                put("outputUri", task.outputUri ?: "")
             })
         }
         prefs.edit().putString("download_tasks_history", history.toString()).apply()
@@ -254,14 +305,18 @@ private fun YTDownloadScreen() {
                 val task = DownloadTask(id, item.getString("title"),
                     item.optString("thumbnail").takeIf { it.isNotBlank() }, item.getString("sourceUrl"),
                     item.getString("formatSelector"), item.getString("qualityLabel"),
-                    item.optLong("estimatedBytes"), item.optInt("height"))
+                    item.optLong("estimatedBytes"), item.optInt("height"),
+                    item.optBoolean("approximateSize", true))
+                task.elapsedSeconds = item.optLong("elapsedSeconds", 0L).coerceAtLeast(0L)
                 val savedState = item.optString("state", if (legacyHistory) "completed" else "paused")
                 task.state = when (savedState) {
                     "completed" -> "completed"
                     "failed" -> "failed"
-                    "cancelled" -> "cancelled"
+                    "cancelled", "cancelling" -> "cancelled"
                     else -> "paused"
                 }
+                task.outputUri = item.optString("outputUri").takeIf { it.isNotBlank() }
+                task.cancelRequested.set(task.state == "cancelled")
                 task.progress = if (task.state == "completed") 100f else item.optDouble("progress", 0.0).toFloat().coerceIn(0f, 99f)
                 task.detail = when (task.state) {
                     "completed" -> item.optString("detail", "اكتمل التنزيل")
@@ -306,8 +361,46 @@ private fun YTDownloadScreen() {
         }
     }
 
+    fun publishAudioToLibrary(source: File): Uri? {
+        if (android.os.Build.VERSION.SDK_INT < 29) return null
+        val mime = when (source.extension.lowercase(Locale.ROOT)) {
+            "m4a", "mp4" -> "audio/mp4"
+            "aac" -> "audio/aac"
+            "mp3" -> "audio/mpeg"
+            "ogg", "opus" -> "audio/ogg"
+            else -> "audio/*"
+        }
+        val values = android.content.ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/YT Download")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return null
+        try {
+            context.contentResolver.openOutputStream(uri, "w")?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            } ?: error("تعذر فتح ملف الصوت")
+            val ready = android.content.ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            context.contentResolver.update(uri, ready, null, null)
+            source.delete()
+            return uri
+        } catch (e: Exception) {
+            runCatching { context.contentResolver.delete(uri, null, null) }
+            throw e
+        }
+    }
+
     fun refreshFiles() {        val found = mutableListOf<DownloadedFile>()
-        downloadFolder().listFiles()?.filter { it.isFile && it.length() > 0L }?.forEach { file -> val ext = file.extension.lowercase(Locale.ROOT); val kind = if (ext in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")) "audio" else if (ext in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp")) "video" else "file"; found.add(DownloadedFile(file, mediaKind = kind)) }
+        downloadFolder().listFiles()?.filter {
+            it.isFile && it.length() > 0L &&
+                !it.name.endsWith(".part") &&
+                !it.name.contains(".range") &&
+                !it.name.endsWith(".merge") &&
+                !it.name.endsWith(".muxing") &&
+                !it.name.contains(".video.") &&
+                !it.name.contains(".audio.")
+        }?.forEach { file -> val ext = file.extension.lowercase(Locale.ROOT); val kind = if (ext in setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")) "audio" else if (ext in setOf("mp4", "mkv", "webm", "mov", "m4v", "3gp")) "video" else "file"; found.add(DownloadedFile(file, mediaKind = kind)) }
         val videoPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_VIDEO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val audioPermission = context.checkSelfPermission(android.Manifest.permission.READ_MEDIA_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val legacyPermission = android.os.Build.VERSION.SDK_INT <= 32 && context.checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -340,6 +433,15 @@ private fun YTDownloadScreen() {
             }
         }
         files = found.distinctBy { it.uri.toString() }.sortedByDescending { it.file.lastModified() }
+    }
+
+    fun deleteTask(task: DownloadTask) {
+        if (task.state == "running" || task.state == "pausing" || task.state == "cancelling") return
+        cleanupTaskOutput(task)
+        task.outputUri = null
+        downloadTasks.remove(task)
+        saveCompletedHistory()
+        refreshFiles()
     }
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshFiles() }
@@ -396,49 +498,129 @@ private fun YTDownloadScreen() {
     LaunchedEffect(Unit) {
         restoreCompletedHistory()
         try {
-            withContext(Dispatchers.IO) {
-                YoutubeDL.getInstance().init(context.applicationContext)
-                FFmpeg.getInstance().init(context.applicationContext)
-            }
+            withContext(Dispatchers.IO) { NewPipeExtractorEngine.initialize(context.applicationContext) }
             engineReady = true
-            engineVersion = withContext(Dispatchers.IO) {
-                YoutubeDL.getInstance().versionName(context.applicationContext) ?: "متاح"
-            }
-            status = "محرك التنزيل جاهز. ألصق رابطاً أو ابحث عن فيديو على YouTube."
-            refreshFiles()        } catch (e: Exception) {
-            status = "تعذر تهيئة محرك التنزيل: ${friendlyError(e)}"
+            engineVersion = "NewPipe Extractor 0.26.3 + BotGuard"
+            status = "محرك NewPipe جاهز للاستخراج والتنزيل."
+            refreshFiles()
+        } catch (e: Exception) {
+            engineReady = false
+            status = "تعذر تهيئة NewPipe: ${friendlyError(e)}"
             engineVersion = "غير جاهز"
         }
     }
 
-    suspend fun fetchVideoInfo(videoUrl: String, processId: String): Pair<VideoInfo, List<QualityChoice>> =
+    LaunchedEffect(downloadTasks.size) {
+        while (true) {
+            delay(1000L)
+            downloadTasks.filter { it.state == "running" }.forEach { it.elapsedSeconds += 1L }
+        }
+    }
+
+    suspend fun fetchVideoInfo(videoUrl: String, processId: String): Pair<NativeVideoInfo, List<QualityChoice>> =
         withContext(Dispatchers.IO) {
-            val cf = CookieVault.temporaryFile(context, prefs)
-            try {
-                val request = YoutubeDLRequest(videoUrl).apply {
-                    addOption("--dump-single-json")
-                    addOption("--no-playlist")
-                    addOption("--skip-download")
-                    addOption("--no-warnings")
-                    addOption("--no-check-formats")
-                    addOption("--socket-timeout", "15")
-                    addOption("--extractor-retries", "1")
-                    if (cf != null) addOption("--cookies", cf.absolutePath)
+            val info = NewPipeExtractorEngine.extractVideoInfo(videoUrl)
+            info to buildSmallestChoices(info)
+        }
+
+    fun refreshNewPipeMetadata(videoUrl: String, fallback: VideoResCacheInfo? = null) {
+        selectedVideoUrl = videoUrl
+        if (newPipeRefreshJobs[videoUrl]?.isActive == true) return
+        refinedVideoMetadata = YoutubeLinkRefresher.cached(videoUrl) ?: fallback
+        val job = scope.launch {
+            val refreshed = runCatching {
+                withContext(Dispatchers.IO) { YoutubeLinkRefresher.refresh(videoUrl) }
+            }.getOrNull()
+            if (refreshed != null && selectedVideoUrl == videoUrl) {
+                refinedVideoMetadata = refreshed
+                searchResults = searchResults.map { item ->
+                    if (item.url == videoUrl) item.copy(
+                        title = refreshed.title,
+                        thumbnail = refreshed.thumbnailUrl ?: item.thumbnail,
+                        uploader = refreshed.uploader.ifBlank { item.uploader },
+                        duration = refreshed.durationSeconds.takeIf { it > 0 } ?: item.duration
+                    ) else item
                 }
-                val response = YoutubeDL.getInstance().execute(request, processId)
-                val info = YoutubeDL.objectMapper.readValue(response.out, VideoInfo::class.java)
-                info to buildSmallestChoices(info)
-            } finally {
-                cf?.delete()
             }
         }
+        newPipeRefreshJobs[videoUrl] = job
+    }
+
+    /**
+     * Opens a search result's format picker without clearing the current search list.
+     * Each row has its own loading indicator, so tapping one download icon does not block
+     * or visually replace the other search results.
+     */
+    fun prepareSearchResultForDownload(result: VideoSearchResult) {
+        if (loadingSearchResultUrls[result.url] == true) return
+        url = result.url
+        selectedVideoUrl = result.url
+        val immediateMetadata = YoutubeLinkRefresher.cached(result.url)
+            ?: VideoResCacheInfo(
+                result.url, result.title, result.uploader, result.thumbnail,
+                result.duration, System.currentTimeMillis()
+            )
+        refinedVideoMetadata = immediateMetadata
+        refreshNewPipeMetadata(result.url, immediateMetadata)
+
+        val alreadyPrepared = prefetchedVideoInfo[result.url]
+        if (alreadyPrepared != null) {
+            video = alreadyPrepared.first
+            choices = alreadyPrepared.second
+            status = if (alreadyPrepared.second.isEmpty()) {
+                "لم تتوفر تنسيقات قابلة للتنزيل لهذا الفيديو."
+            } else {
+                "اختر الجودة المطلوبة لهذا الفيديو."
+            }
+            showFormatsDialog = alreadyPrepared.second.isNotEmpty()
+            return
+        }
+
+        loadingSearchResultUrls[result.url] = true
+        preparingSearchResultTitle = result.title
+        scope.launch {
+            try {
+                // Wait for the background prefetch first instead of starting a duplicate
+                // NewPipe extraction request for the same search result.
+                prefetchJobs[result.url]?.join()
+                val prepared = prefetchedVideoInfo[result.url]
+                    ?: withContext(Dispatchers.IO) {
+                        NewPipeExtractorEngine.extractVideoInfo(result.url).let { info ->
+                            info to buildSmallestChoices(info)
+                        }
+                    }
+                prefetchedVideoInfo[result.url] = prepared
+                if (selectedVideoUrl == result.url) {
+                    video = prepared.first
+                    choices = prepared.second
+                    status = if (prepared.second.isEmpty()) {
+                        "لم تتوفر تنسيقات قابلة للتنزيل لهذا الفيديو."
+                    } else {
+                        "تم تجهيز التنسيقات. اختر الجودة للبدء."
+                    }
+                }
+                if (selectedVideoUrl == result.url && prepared.second.isNotEmpty()) {
+                    showFormatsDialog = true
+                }
+            } catch (error: Exception) {
+                if (selectedVideoUrl == result.url) {
+                    status = "تعذر تجهيز التنسيقات: ${friendlyError(error)}"
+                }
+            } finally {
+                loadingSearchResultUrls.remove(result.url)
+                if (selectedVideoUrl == result.url) preparingSearchResultTitle = null
+            }
+        }
+    }
 
     fun inspectVideo(input: String = url, showFormatsOnComplete: Boolean = false) {
         val queryOrUrl = input.trim()
-        val host = runCatching { Uri.parse(queryOrUrl).host?.lowercase(Locale.ROOT) }.getOrNull()
-        val youtubeHosts = setOf("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com")
-        val isYoutubeLink = host in youtubeHosts
-        val looksLikeWebUrl = queryOrUrl.contains("://") || queryOrUrl.startsWith("www.", ignoreCase = true)
+        val normalizedYoutubeUrl = normalizeYouTubeVideoUrl(queryOrUrl)
+        val isYoutubeLink = normalizedYoutubeUrl != null
+        val looksLikeWebUrl = queryOrUrl.contains("://") || queryOrUrl.startsWith("www.", ignoreCase = true) ||
+            queryOrUrl.startsWith("youtube.com/", ignoreCase = true) ||
+            queryOrUrl.startsWith("m.youtube.com/", ignoreCase = true) ||
+            queryOrUrl.startsWith("youtu.be/", ignoreCase = true)
         if (!engineReady) { status = "محرك التنزيل لا يزال قيد التهيئة أو تعذر تشغيله."; return }
         if (queryOrUrl.length < 2) { status = "اكتب اسم فيديو أو ألصق رابط YouTube."; return }
         if (looksLikeWebUrl && !isYoutubeLink) {
@@ -453,59 +635,32 @@ private fun YTDownloadScreen() {
         video = null
         choices = emptyList()
         searchResults = emptyList()
+        if (!isYoutubeLink) {
+            selectedVideoUrl = null
+            refinedVideoMetadata = null
+        }
 
         scope.launch {
             try {
                 if (!isYoutubeLink) {
                     status = "جارٍ البحث في YouTube..."
                     val foundResults = withContext(Dispatchers.IO) {
-                        val cf = CookieVault.temporaryFile(context, prefs)
-                        try {
-                            val request = YoutubeDLRequest("ytsearch6:$queryOrUrl").apply {
-                                addOption("--dump-single-json")
-                                addOption("--flat-playlist")
-                                addOption("--skip-download")
-                                addOption("--no-check-formats")
-                                addOption("--no-warnings")
-                                addOption("--ignore-errors")
-                                addOption("--playlist-end", "6")
-                                addOption("--socket-timeout", "12")
-                                addOption("--extractor-retries", "1")
-                                addOption("--retries", "1")
-                                if (cf != null) addOption("--cookies", cf.absolutePath)
+                        val fastResults = runCatching { YouTubeFastSearch.search(queryOrUrl, 20) }
+                            .getOrDefault(emptyList())
+                        if (fastResults.isNotEmpty()) {
+                            fastResults.map { item ->
+                                VideoSearchResult(item.title, item.url, item.thumbnail, item.uploader, item.durationSeconds)
                             }
-                            val response = YoutubeDL.getInstance().execute(request, VIDEO_SEARCH_PROCESS_ID)
-                            val root = JSONObject(response.out)
-                            val entries = root.optJSONArray("entries") ?: JSONArray()
-                            buildList {
-                                for (index in 0 until entries.length()) {
-                                    val entry = entries.optJSONObject(index) ?: continue
-                                    val id = entry.optString("id")
-                                    val rawUrl = entry.optString("webpage_url").takeIf { it.startsWith("http") }
-                                        ?: entry.optString("url").takeIf { it.startsWith("http") }
-                                    val videoUrl = rawUrl ?: if (id.isNotBlank()) "https://www.youtube.com/watch?v=$id" else ""
-                                    if (videoUrl.isBlank()) continue
-                                    val thumbnail = entry.optString("thumbnail").takeIf { it.startsWith("http") }
-                                        ?: entry.optJSONArray("thumbnails")?.let { thumbs ->
-                                            (0 until thumbs.length()).mapNotNull { thumbs.optJSONObject(it)?.optString("url")?.takeIf { value -> value.startsWith("http") } }.lastOrNull()
-                                        }
-                                    add(VideoSearchResult(
-                                        title = entry.optString("title", "YouTube video"),
-                                        url = videoUrl,
-                                        thumbnail = thumbnail,
-                                        uploader = entry.optString("uploader").ifBlank { entry.optString("channel") },
-                                        duration = entry.optInt("duration")
-                                    ))
-                                }
+                        } else {
+                            NewPipeExtractorEngine.search(queryOrUrl, 20).map { item ->
+                                VideoSearchResult(item.title, item.url, item.thumbnailUrl, item.uploader, item.durationSeconds)
                             }
-                        } finally {
-                            cf?.delete()
                         }
                     }
                     if (requestId != inspectRequestId) return@launch
                     searchResults = foundResults
-                    status = if (foundResults.isEmpty()) "لم نعثر على نتائج. جرّب كلمات بحث أخرى." else "تم العثور على ${foundResults.size} نتائج. جارٍ تجهيز بيانات أول نتيجتين..."                    // Prepare metadata for every visible result concurrently, with a small cap.
-                    foundResults.forEach { result ->
+                    status = if (foundResults.isEmpty()) "لم نعثر على نتائج. جرّب كلمات بحث أخرى." else "تم العثور على ${foundResults.size} نتائج بسرعة. جارٍ تجهيز بيانات أول 3 نتائج..."                    // Prioritise only the first few results to keep the UI responsive.
+                    foundResults.take(3).forEach { result ->
                         if (prefetchedVideoInfo.containsKey(result.url) || prefetchJobs[result.url]?.isActive == true) return@forEach
                         val job = scope.launch {
                             prefetchSemaphore.withPermit {
@@ -520,12 +675,13 @@ private fun YTDownloadScreen() {
                     }
                     if (foundResults.isNotEmpty()) status = "ظهرت النتائج. يتم تجهيز معلوماتها مسبقاً في الخلفية..."
                 } else {
-                    val cached = prefetchedVideoInfo[queryOrUrl]
+                    val directVideoUrl = requireNotNull(normalizedYoutubeUrl)
+                    val cached = prefetchedVideoInfo[directVideoUrl]
                     val (info, found) = if (cached != null) {
                         cached
                     } else {
-                        status = "جارٍ فحص الفيديو واستخراج التنسيقات..."
-                        fetchVideoInfo(queryOrUrl, VIDEO_INFO_PROCESS_ID)
+                        status = "جارٍ فحص فيديو YouTube / Shorts واستخراج التنسيقات..."
+                        fetchVideoInfo(directVideoUrl, VIDEO_INFO_PROCESS_ID)
                     }
                     if (requestId != inspectRequestId) return@launch
                     video = info
@@ -550,69 +706,77 @@ private fun YTDownloadScreen() {
     }
 
     fun launchTask(task: DownloadTask) {
-        if (task.state == "completed" || task.state == "cancelled" || downloadJobs[task.id]?.isActive == true) return
+        if (task.state == "completed" || task.state == "cancelled" || task.state == "cancelling" || downloadJobs[task.id]?.isActive == true) return
         task.pauseRequested.set(false)
+        task.cancelRequested.set(false)
         downloadJobs[task.id] = scope.launch {
-            var completedOutput: File? = null
             downloadSemaphore.withPermit {
-                if (task.pauseRequested.get() || task.state == "cancelled") return@withPermit
+                if (task.cancelRequested.get()) {
+                    withContext(Dispatchers.IO) { cleanupTaskOutput(task) }
+                    task.outputUri = null
+                    task.state = "cancelled"
+                    task.detail = "تم إلغاء التنزيل وحذف الملف الجزئي"
+                    saveCompletedHistory()
+                    refreshFiles()
+                    return@withPermit
+                }
+                if (task.pauseRequested.get()) return@withPermit
                 task.state = "running"
-                task.detail = "جارٍ التنزيل..."
+                task.detail = "جارٍ التنزيل عبر NewPipe..."
                 saveCompletedHistory()
                 try {
-                    withContext(Dispatchers.IO) {
+                    val output = withContext(Dispatchers.IO) {
                         val folder = downloadFolder()
                         if (!folder.exists() && !folder.mkdirs()) error("تعذر إنشاء مجلد التنزيل")
-                        val safeTitle = task.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(120)
-                        val cf = CookieVault.temporaryFile(context, prefs)
-                        try {
-                            fun makeRequest(selector: String, outputSuffix: String): YoutubeDLRequest {
-                                return YoutubeDLRequest(task.sourceUrl).apply {
-                                    addOption("-f", selector)
-                                    addOption("-o", File(folder, "$safeTitle-${task.qualityLabel}$outputSuffix.%(ext)s").absolutePath)
-                                    addOption("--no-mtime")
-                                    addOption("--newline")
-                                    addOption("--no-playlist")
-                                    addOption("--windows-filenames")
-                                    addOption("--continue")
-                                    // Run independent HLS/DASH fragment transfers concurrently where supported.
-                                    addOption("--concurrent-fragments", "4")
-                                    if (cf != null) addOption("--cookies", cf.absolutePath)
-                                }
-                            }
-                            val progressCallback: (Float, Long, String) -> Unit = { pct, eta, line ->
+                        NewPipeNativeDownloader.download(
+                            videoUrl = task.sourceUrl,
+                            formatSelector = task.formatSelector,
+                            targetHeight = task.height,
+                            outputBase = File(folder, taskOutputBaseName(task)),
+                            shouldStop = { task.pauseRequested.get() || task.cancelRequested.get() },
+                            onProgress = { pct, eta, line ->
                                 task.progress = pct.coerceIn(0f, 100f)
-                                task.detail = if (eta > 0) "${line.take(90)} • ${eta}s" else line.take(130)
+                                                task.detail = if (eta > 0) "${line} • المتبقي ${formatElapsed(eta)}" else line.take(130)
                             }
-                            try {
-                                YoutubeDL.getInstance().execute(makeRequest(task.formatSelector, ""), task.id, progressCallback)
-                            } catch (first: Exception) {
-                                val message = first.message.orEmpty()
-                                if (!message.contains("Requested format is not available", ignoreCase = true)) throw first
-                                task.detail = "التنسيق المحدد لم يعد متاحاً؛ نجرب بديلاً للدقة نفسها..."
-                                task.progress = 0f
-                                val fallback = "bestvideo[height=${task.height}]+bestaudio/best[height=${task.height}]/best[height<=${task.height}]"
-                                YoutubeDL.getInstance().execute(makeRequest(fallback, "-fallback"), task.id, progressCallback)
-                            }
-                        } finally { cf?.delete() }
-                        completedOutput = folder.listFiles()
-                            ?.filter { it.isFile && it.length() > 0L && it.name.startsWith(safeTitle + "-") && !it.name.endsWith(".part") }
-                            ?.maxByOrNull { it.lastModified() }
+                        )
                     }
-                    val stagedFile = completedOutput
-                    if (stagedFile != null) {
-                        val published = runCatching { withContext(Dispatchers.IO) { publishVideoToGallery(stagedFile) } }.getOrNull()
-                        task.detail = if (published != null) "اكتمل التنزيل • محفوظ في Movies/YT Download" else "اكتمل التنزيل، لكن تعذّر نقله إلى مجلد Movies/YT Download"
-                    } else {                        task.detail = "اكتمل التنزيل"
+                    if (task.cancelRequested.get() || task.pauseRequested.get()) {
+                        throw java.io.InterruptedIOException("Download paused or cancelled")
+                    }
+                    val published = runCatching {
+                        withContext(Dispatchers.IO) {
+                            if (task.height == 0) publishAudioToLibrary(output) else publishVideoToGallery(output)
+                        }
+                    }.getOrNull()
+                    task.outputUri = published?.toString() ?: output.absolutePath
+                    if (task.cancelRequested.get()) throw java.io.InterruptedIOException("Download cancelled")
+                    val finalSize = output.length().takeIf { it > 0L }?.let { formatSize(it) } ?: "الحجم النهائي غير معروف"
+                    val finalTime = formatElapsed(task.elapsedSeconds)
+                    task.detail = when {
+                        published != null && task.height == 0 -> "اكتمل تنزيل الصوت • $finalSize • $finalTime • Music/YT Download"
+                        published != null -> "اكتمل التنزيل • $finalSize • $finalTime • Movies/YT Download"
+                        task.height == 0 -> "اكتمل تنزيل الصوت • $finalSize • $finalTime، لكن تعذّر نقله إلى Music/YT Download"
+                        else -> "اكتمل التنزيل • $finalSize • $finalTime، لكن تعذّر نقله إلى Movies/YT Download"
                     }
                     task.progress = 100f
                     task.state = "completed"
                     saveCompletedHistory()
                     refreshFiles()
                 } catch (e: Exception) {
-                    if (task.pauseRequested.get()) { task.state = "paused"; task.detail = "متوقف مؤقتاً — يمكن الاستمرار" }
-                    else if (task.state != "cancelled") { task.state = "failed"; task.detail = friendlyError(e) }
+                    if (task.cancelRequested.get()) {
+                        withContext(Dispatchers.IO) { cleanupTaskOutput(task) }
+                        task.outputUri = null
+                        task.state = "cancelled"
+                        task.detail = "تم إلغاء التنزيل وحذف الملف الجزئي"
+                    } else if (task.pauseRequested.get()) {
+                        task.state = "paused"
+                        task.detail = "متوقف مؤقتاً — يمكن الاستمرار"
+                    } else {
+                        task.state = "failed"
+                        task.detail = friendlyError(e)
+                    }
                     saveCompletedHistory()
+                    refreshFiles()
                 }
             }
         }
@@ -620,7 +784,7 @@ private fun YTDownloadScreen() {
 
     fun startDownload(choice: QualityChoice) {
         val info = video ?: return
-        val task = DownloadTask("yt-${UUID.randomUUID()}", info.title ?: "YouTube video", info.thumbnail, info.webpageUrl ?: url.trim(), choice.formatSelector, choice.label, choice.estimatedBytes, choice.height)
+        val task = DownloadTask("yt-${UUID.randomUUID()}", info.title ?: "YouTube video", info.thumbnail, info.webpageUrl ?: url.trim(), choice.formatSelector, choice.label, choice.estimatedBytes, choice.height, choice.approximateSize)
         downloadTasks.add(0, task)
         saveCompletedHistory()
         page = "downloads"
@@ -630,10 +794,11 @@ private fun YTDownloadScreen() {
     fun pauseTask(task: DownloadTask) {
         if (task.state != "running") return
         task.pauseRequested.set(true)
+        NewPipeNativeDownloader.cancel(taskOutputBaseFile(task))
         task.state = "pausing"
         task.detail = "جارٍ إيقاف العملية لحفظ الجزء المنزّل..."
         saveCompletedHistory()
-        scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
+        
     }
 
     fun resumeTask(task: DownloadTask) {
@@ -643,14 +808,27 @@ private fun YTDownloadScreen() {
     }
 
     fun cancelTask(task: DownloadTask) {
+        if (task.state != "running" && task.state != "queued" && task.state != "paused" && task.state != "failed") return
+        val jobIsActive = downloadJobs[task.id]?.isActive == true
         task.pauseRequested.set(false)
-        task.state = "cancelled"
-        task.detail = "تم إلغاء التنزيل"
+        task.cancelRequested.set(true)
+        NewPipeNativeDownloader.cancel(taskOutputBaseFile(task))
+        task.state = "cancelling"
+        task.detail = "جارٍ الإلغاء وحذف الملف الجزئي..."
         saveCompletedHistory()
-        scope.launch(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().destroyProcessById(task.id) } }
+        if (!jobIsActive) {
+            scope.launch {
+                withContext(Dispatchers.IO) { cleanupTaskOutput(task) }
+                task.outputUri = null
+                task.state = "cancelled"
+                task.detail = "تم إلغاء التنزيل وحذف الملف الجزئي"
+                saveCompletedHistory()
+                refreshFiles()
+            }
+        }
     }
     fun cancelDownload() {
-        // Invalidate the request before stopping native processes so late results cannot repaint the screen.
+        // Invalidate the request so late extraction results cannot repaint the screen.
         inspectRequestId += 1
         openFormatsAfterInspect = false
         busy = false
@@ -659,45 +837,14 @@ private fun YTDownloadScreen() {
         status = "تم إلغاء الفحص."
         video = null
         choices = emptyList()
-        val pendingPrefetch = prefetchJobs.toMap()
-        pendingPrefetch.forEach { (resultUrl, job) ->
-            job.cancel()
-            scope.launch(Dispatchers.IO) {
-                runCatching { YoutubeDL.getInstance().destroyProcessById("yt-prefetch-${resultUrl.hashCode()}") }
-            }
-        }
+        prefetchJobs.values.forEach { it.cancel() }
         prefetchJobs.clear()
-        scope.launch(Dispatchers.IO) {
-            runCatching { YoutubeDL.getInstance().destroyProcessById(VIDEO_INFO_PROCESS_ID) }
-            runCatching { YoutubeDL.getInstance().destroyProcessById(VIDEO_SEARCH_PROCESS_ID) }
-            runCatching { YoutubeDL.getInstance().destroyProcessById(DOWNLOAD_PROCESS_ID) }
-        }
     }
 
     fun updateEngine() {
-        if (!engineReady || updating) return
-        updating = true
-        status = "جارٍ تحديث yt-dlp..."
-        scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, YoutubeDL.UpdateChannel.STABLE)
-                }
-                engineVersion = withContext(Dispatchers.IO) {
-                    YoutubeDL.getInstance().versionName(context.applicationContext) ?: "محدّث"
-                }
-                status = when (result) {
-                    YoutubeDL.UpdateStatus.DONE -> "تم تحديث محرك yt-dlp."
-                    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> "المحرك محدث بالفعل."
-                    else -> "انتهى فحص التحديث."
-                }
-            } catch (e: Exception) {
-                status = "تعذر تحديث المحرك: ${friendlyError(e)}"
-            } finally {
-                updating = false
-            }
-        }
+        status = "NewPipe Extractor مدمج مع التطبيق؛ تحديثه يتطلب إصداراً جديداً."
     }
+
 
     // Audio is owned by AudioPlaybackService, not by this Compose screen.
     DisposableEffect(context) {
@@ -798,51 +945,86 @@ private fun YTDownloadScreen() {
                             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 searchResults.forEach { result ->
                                     Card(
-                                        modifier = Modifier.fillMaxWidth().clickable {
-                                            url = result.url
-                                            val cached = prefetchedVideoInfo[result.url]
-                                            if (cached != null) {                                                video = cached.first
-                                                choices = cached.second
-                                                openFormatsAfterInspect = false
-                                                showFormatsDialog = cached.second.isNotEmpty()
-                                                status = "تم تجهيز الفيديو مسبقاً. اختر الجودة."
-                                            } else {
-                                                busy = true
-                                                status = "جارٍ إكمال تجهيز بيانات هذه النتيجة..."
-                                                scope.launch {
-                                                    prefetchJobs[result.url]?.join()
-                                                    val prepared = prefetchedVideoInfo[result.url]
-                                                    if (prepared != null) {
-                                                        video = prepared.first
-                                                        choices = prepared.second
-                                                        showFormatsDialog = prepared.second.isNotEmpty()
-                                                        status = "تم تجهيز الفيديو مسبقاً. اختر الجودة."
-                                                        busy = false
-                                                    } else {
-                                                        inspectVideo(result.url, true)
-                                                    }
-                                                }
-                                            }
-                                        },
                                         colors = CardDefaults.cardColors(containerColor = panelColor),
                                         shape = RoundedCornerShape(16.dp)
                                     ) {
-                                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clickable { prepareSearchResultForDownload(result) }
+                                                .padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             if (!result.thumbnail.isNullOrBlank()) {
-                                                AsyncImage(model = result.thumbnail, contentDescription = null, modifier = Modifier.size(112.dp, 72.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                                AsyncImage(
+                                                    model = result.thumbnail,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(112.dp, 72.dp),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                )
                                             } else {
-                                                Box(Modifier.size(112.dp, 72.dp).background(pageBackground), contentAlignment = Alignment.Center) {
+                                                Box(
+                                                    Modifier.size(112.dp, 72.dp).background(pageBackground),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
                                                     Icon(Icons.Default.VideoLibrary, null, tint = accent)
                                                 }
                                             }
                                             Spacer(Modifier.width(10.dp))
-                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                Text(result.title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                                                if (result.uploader.isNotBlank()) Text(result.uploader, color = mutedText, fontSize = 11.sp, maxLines = 1)
-                                                if (result.duration > 0) Text(formatDuration(result.duration), color = mutedText, fontSize = 10.sp)
-                                                Text(tr("اختيار وتحميل", "Select & download"), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Column(
+                                                Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    result.title,
+                                                    color = foreground,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2
+                                                )
+                                                if (result.uploader.isNotBlank()) {
+                                                    Text(result.uploader, color = mutedText, fontSize = 11.sp, maxLines = 1)
+                                                }
+                                                if (result.duration > 0) {
+                                                    Text(formatDuration(result.duration), color = mutedText, fontSize = 10.sp)
+                                                }
+                                            }
+                                            Spacer(Modifier.width(4.dp))
+                                            IconButton(
+                                                onClick = { prepareSearchResultForDownload(result) },
+                                                enabled = loadingSearchResultUrls[result.url] != true,
+                                                modifier = Modifier.size(42.dp)
+                                            ) {
+                                                if (loadingSearchResultUrls[result.url] == true) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(22.dp),
+                                                        color = accent,
+                                                        strokeWidth = 2.5.dp
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        Icons.Default.Download,
+                                                        contentDescription = tr("تنزيل هذا الفيديو", "Download this video"),
+                                                        tint = accent,
+                                                        modifier = Modifier.size(27.dp)
+                                                    )
+                                                }
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                        if (video == null) {
+                            refinedVideoMetadata?.let { metadata ->
+                                Card(colors = CardDefaults.cardColors(containerColor = panelColor), shape = RoundedCornerShape(18.dp)) {
+                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (!metadata.thumbnailUrl.isNullOrBlank()) {
+                                            AsyncImage(model = metadata.thumbnailUrl, contentDescription = "Video thumbnail", modifier = Modifier.fillMaxWidth().height(170.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                        }
+                                        Text(metadata.title, color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
+                                        if (metadata.uploader.isNotBlank()) Text(tr("القناة", "Channel") + ": " + metadata.uploader, color = mutedText, fontSize = 12.sp)
+                                        if (metadata.durationSeconds > 0) Text(tr("المدة", "Duration") + ": " + formatDuration(metadata.durationSeconds), color = mutedText, fontSize = 12.sp)
+                                        Text(if (busy) tr("يتم تجهيز بيانات التنسيقات عبر NewPipe...", "Format details are being prepared by NewPipe...") else status, color = if (busy) accent else mutedText, fontSize = 11.sp, maxLines = 3)
                                     }
                                 }
                             }
@@ -903,15 +1085,18 @@ private fun YTDownloadScreen() {
                                                 Spacer(Modifier.width(10.dp))
                                                 Column(Modifier.weight(1f)) {
                                                     Text(task.title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                                                    Text(task.qualityLabel + " • " + formatSize(task.estimatedBytes), color = mutedText, fontSize = 11.sp)
-                                                    Text(when(task.state) { "queued" -> tr("في الانتظار", "Queued"); "running" -> tr("قيد التحميل", "Downloading"); "pausing" -> tr("جارٍ الإيقاف", "Pausing"); "paused" -> tr("متوقف مؤقتاً", "Paused"); "completed" -> tr("مكتمل", "Completed"); "cancelled" -> tr("ملغي", "Cancelled"); else -> tr("فشل", "Failed") }, color = when(task.state) { "completed" -> accent; "failed" -> Color(0xFFFF7777); else -> mutedText }, fontSize = 11.sp)
+                                                    Text(task.qualityLabel + " • " + (if (task.approximateSize) "~" else "") + formatSize(task.estimatedBytes), color = mutedText, fontSize = 11.sp)
+                                                    Text(when(task.state) { "queued" -> tr("في الانتظار", "Queued"); "running" -> tr("قيد التحميل", "Downloading"); "pausing" -> tr("جارٍ الإيقاف", "Pausing"); "paused" -> tr("متوقف مؤقتاً", "Paused"); "completed" -> tr("مكتمل", "Completed"); "cancelling" -> tr("جارٍ الإلغاء", "Cancelling"); "cancelled" -> tr("ملغي", "Cancelled"); else -> tr("فشل", "Failed") }, color = when(task.state) { "completed" -> accent; "failed" -> Color(0xFFFF7777); else -> mutedText }, fontSize = 11.sp)
                                                 }                                            }
                                             LinearProgressIndicator(progress = { task.progress / 100f }, modifier = Modifier.fillMaxWidth(), color = accent)
-                                            Text("${task.progress.toInt()}% • ${task.detail}", color = mutedText, fontSize = 10.sp, maxLines = 2)
+                                            Text("${task.progress.toInt()}% • ${task.detail}", color = mutedText, fontSize = 10.sp, maxLines = 3)
+                                            Text(tr("الوقت المنقضي: ", "Elapsed: ") + formatElapsed(task.elapsedSeconds), color = mutedText, fontSize = 10.sp)
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 if (task.state == "running") OutlinedButton(onClick = { pauseTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إيقاف مؤقت", "Pause")) }
                                                 else if (task.state == "paused" || task.state == "failed") Button(onClick = { resumeTask(task) }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = buttonAccent)) { Text(tr("استمرار", "Resume")) }
-                                                if (task.state != "completed" && task.state != "cancelled") OutlinedButton(onClick = { cancelTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إلغاء", "Cancel")) }
+                                                if (task.state == "queued" || task.state == "running" || task.state == "paused" || task.state == "failed") OutlinedButton(onClick = { cancelTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إلغاء", "Cancel")) }
+                                                if (task.state == "completed") OutlinedButton(onClick = { deleteTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("حذف الفيديو", "Delete file")) }
+                                                if (task.state == "cancelled") TextButton(onClick = { deleteTask(task) }, modifier = Modifier.weight(1f)) { Text(tr("إزالة", "Remove")) }
                                             }
                                         }
                                     }
@@ -1207,10 +1392,8 @@ private fun YTDownloadScreen() {
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(tr("محرك التنزيل", "Download engine"), color = foreground, fontWeight = FontWeight.Bold)
-                                Text("yt-dlp: $engineVersion", color = Muted, fontSize = 12.sp)
-                                Button(onClick = { updateEngine() }, enabled = engineReady && !updating, colors = ButtonDefaults.buttonColors(containerColor = Emerald)) {
-                                    Text(if (updating) "جارٍ التحديث..." else "تحديث yt-dlp", color = Background)
-                                }
+                                Text("Download engine: $engineVersion", color = Muted, fontSize = 12.sp)
+                                Text("NewPipe engine is bundled with this app.", color = Muted, fontSize = 12.sp)
                                 Text(tr("يحتوي المحرك على QuickJS مدمجًا لتشغيل JavaScript المطلوب لبعض منصات الفيديو.", "The engine includes QuickJS for JavaScript required by some video platforms."), color = mutedText, fontSize = 11.sp)
                             }
                         }
@@ -1251,14 +1434,8 @@ private fun YTDownloadScreen() {
                         }
                         Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(tr("تسجيل الدخول وملف Cookies", "Sign-in & Cookies"), color = foreground, fontWeight = FontWeight.Bold)
-                                Text(tr("سجّل الدخول إلى YouTube في المتصفح ثم استورد ملف cookies.txt. لا تدخل كلمة مرور Google هنا.", "Sign in to YouTube in your browser, then import cookies.txt. Never enter your Google password here."), color = mutedText, fontSize = 12.sp)
-                                OutlinedButton(onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))) }, modifier = Modifier.fillMaxWidth()) { Text(tr("فتح YouTube", "Open YouTube")) }
-                                Button(onClick = { cookieLauncher.launch(arrayOf("text/*", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth()) { Text(tr("استيراد cookies.txt", "Import cookies.txt")) }
-                                Text(cookieStatus, color = mutedText, fontSize = 12.sp)
-                                OutlinedButton(onClick = { CookieVault.clear(prefs); cookieStatus = tr("تم حذف Cookies", "Cookies deleted") }) { Text(tr("حذف Cookies", "Delete cookies")) }
                                 Text(tr("حول التطبيق", "About app"), color = Color.White, fontWeight = FontWeight.Bold)
-                                Text("YT Download • Version 1.8.0", color = mutedText, fontSize = 12.sp)
+                                Text("YT Download • Version 2.0.0", color = mutedText, fontSize = 12.sp)
                                 Text("Developer: osama hassan musa", color = mutedText, fontSize = 12.sp)
                                 Button(onClick = {
                                     runCatching {
@@ -1277,37 +1454,142 @@ private fun YTDownloadScreen() {
                         }
                     }
                 }
+                preparingSearchResultTitle?.let { preparingTitle ->
+                    AlertDialog(
+                        onDismissRequest = { },
+                        title = {
+                            Text(
+                                tr("جارٍ تجهيز الفيديو", "Preparing video"),
+                                color = foreground,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(30.dp),
+                                    color = accent,
+                                    strokeWidth = 3.dp
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(preparingTitle, color = foreground, maxLines = 2)
+                                    Text(
+                                        tr("يتم استخراج التنسيقات وروابط التحميل...", "Extracting formats and download links..."),
+                                        color = mutedText,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = { }
+                    )
+                }
                 if (showFormatsDialog && video != null) {
                     AlertDialog(
                         onDismissRequest = { showFormatsDialog = false },
                         title = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AsyncImage(model = video?.thumbnail, contentDescription = "Video thumbnail", modifier = Modifier.fillMaxWidth().height(150.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                AsyncImage(
+                                    model = video?.thumbnail,
+                                    contentDescription = "Video thumbnail",
+                                    modifier = Modifier.fillMaxWidth().height(150.dp),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                )
                                 Text(video?.title ?: tr("الفيديو", "Video"), color = foreground, fontWeight = FontWeight.Bold, maxLines = 2)
-                                Text(tr("اختر الدقة والجودة", "Choose resolution and quality"), color = mutedText, fontSize = 13.sp)
+                                Text(tr("اختر تنسيق الصوت أو جودة الفيديو", "Choose audio format or video quality"), color = mutedText, fontSize = 13.sp)
                             }
                         },
                         text = {
-                            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(1080, 720, 480, 360, 240, 144).forEach { height ->
-                                    val rowChoices = choices.filter { it.height == height }
-                                    if (rowChoices.isNotEmpty()) {
-                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Text("${height}p", color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            rowChoices.forEach { choice ->
-                                                Button(onClick = { showFormatsDialog = false; startDownload(choice) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 3.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = panelColor)) {
-                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                        Text(choice.label.substringAfter("•", "متاح").trim(), color = foreground, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                        Text((if (choice.approximateSize) "~" else "") + formatSize(choice.estimatedBytes), color = mutedText, fontSize = 9.sp)
+                            Column(
+                                Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(tr("الفيديو", "Video"), color = accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                listOf(1080, 720, 480, 360, 240, 144).chunked(3).forEach { qualityRow ->
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        qualityRow.forEach { height ->
+                                            val choice = choices
+                                                .filter { it.height == height }
+                                                .minWithOrNull(
+                                                    compareBy<QualityChoice> {
+                                                        if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE
+                                                    }.thenBy { it.formatSelector }
+                                                )
+                                            Button(
+                                                onClick = {
+                                                    choice?.let {
+                                                        showFormatsDialog = false
+                                                        startDownload(it)
                                                     }
-                                                }                                            }
+                                                },
+                                                enabled = choice != null,
+                                                modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = 3.dp, vertical = 12.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = panelColor,
+                                                    disabledContainerColor = panelColor.copy(alpha = 0.35f),
+                                                    disabledContentColor = mutedText
+                                                )
+                                            ) {
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Text(
+                                                        "${height}p",
+                                                        color = if (choice != null) foreground else mutedText,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                    Text(
+                                                        choice?.let { (if (it.approximateSize) "~" else "") + formatSize(it.estimatedBytes) }
+                                                            ?: tr("غير متاح", "Unavailable"),
+                                                        color = mutedText,
+                                                        fontSize = 9.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
+
+                                Text(tr("الصوت", "Audio"), color = accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 val audioChoice = choices.firstOrNull { it.height == 0 }
-                                if (audioChoice != null) Button(onClick = { showFormatsDialog = false; startDownload(audioChoice) }, modifier = Modifier.fillMaxWidth()) { Text(tr("الصوت فقط • ", "Audio only • ") + formatSize(audioChoice.estimatedBytes)) }
+                                Button(
+                                    onClick = {
+                                        audioChoice?.let {
+                                            showFormatsDialog = false
+                                            startDownload(it)
+                                        }
+                                    },
+                                    enabled = audioChoice != null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = panelColor,
+                                        disabledContainerColor = panelColor.copy(alpha = 0.35f),
+                                        disabledContentColor = mutedText
+                                    )
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(tr("أصغر تنسيق صوتي", "Smallest audio format"), color = if (audioChoice != null) foreground else mutedText, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            audioChoice?.let { (if (it.approximateSize) "~" else "") + formatSize(it.estimatedBytes) }
+                                                ?: tr("غير متاح", "Unavailable"),
+                                            color = mutedText,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
                             }
                         },
                         confirmButton = { TextButton(onClick = { showFormatsDialog = false }) { Text(tr("إغلاق", "Close")) } },
@@ -1329,73 +1611,150 @@ private fun YTDownloadScreen() {
     }
 }
 
-private fun buildSmallestChoices(info: VideoInfo): List<QualityChoice> {
-    val formats = info.formats ?: return emptyList()
+private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
+    val formats = info.formats
     val durationSeconds = info.duration.toLong()
 
-    // Prefer audio formats with a measurable size. When YouTube omits size metadata,
-    // use yt-dlp's bestaudio selector rather than hiding otherwise valid video resolutions.
+    fun estimated(format: NativeVideoFormat) =
+        estimateFormatSize(format, durationSeconds)
+
+    // Audio-only downloads are direct stream downloads, so include every audio
+    // container NewPipe exposes (AAC/M4A, Opus/WebM, etc.). Do not restrict this
+    // display choice to the MP4 family.
     val audioFormats = formats
-        .filter { it.vcodec == "none" && it.acodec != null && it.acodec != "none" && !it.formatId.isNullOrBlank() }
-        .map { it to estimateFormatSize(it, durationSeconds) }
-    val smallestAudio = audioFormats
-        .filter { it.second.bytes > 0 }
-        .minByOrNull { it.second.bytes }
+        .filter {
+            it.height == 0 && it.vcodec == "none" && it.acodec != null &&
+                it.acodec != "none" && it.formatId.startsWith("a:") &&
+                it.formatId.isNotBlank() && it.suffix.matches(Regex("[A-Za-z0-9]{2,5}"))
+        }
+        .distinctBy { it.formatId }
+
+    val smallestAudio = audioFormats.minWithOrNull(
+        compareBy<NativeVideoFormat> {
+            val size = estimated(it).bytes
+            if (size > 0L) size else Long.MAX_VALUE
+        }.thenBy { it.abr }
+    )?.let { it to estimated(it) }
+
+    // Separate video/audio streams can currently be muxed safely only for MP4
+    // video with M4A/MP4 audio. WebM/Opus audio remains available as audio-only,
+    // while progressive (already muxed) WebM video can be downloaded directly.
+    val compatibleMuxAudio = audioFormats
+        .filter { it.suffix.lowercase() in setOf("m4a", "mp4") }
+        .minWithOrNull(
+            compareBy<NativeVideoFormat> {
+                val size = estimated(it).bytes
+                if (size > 0L) size else Long.MAX_VALUE
+            }.thenBy { it.abr }
+        )?.let { it to estimated(it) }
+
+    val compatibleWebmAudio = audioFormats
+        .filter {
+            it.suffix.lowercase() == "webm" &&
+                (it.acodec.orEmpty().contains("vorbis", ignoreCase = true) ||
+                    (android.os.Build.VERSION.SDK_INT >= 29 &&
+                        it.acodec.orEmpty().contains("opus", ignoreCase = true)))
+        }
+        .minWithOrNull(
+            compareBy<NativeVideoFormat> {
+                val size = estimated(it).bytes
+                if (size > 0L) size else Long.MAX_VALUE
+            }.thenBy { it.abr }
+        )?.let { it to estimated(it) }
 
     val result = mutableListOf<QualityChoice>()
     for (height in listOf(1080, 720, 480, 360, 240, 144)) {
         val candidates = formats
-            .filter { it.height == height && it.vcodec != null && it.vcodec != "none" && !it.formatId.isNullOrBlank() }
+            .asSequence()
+            .filter {
+                it.height == height && it.vcodec != null && it.vcodec != "none" &&
+                    it.formatId.isNotBlank() &&
+                    it.suffix.matches(Regex("[A-Za-z0-9]{2,5}"))
+            }
             .mapNotNull { format ->
-                val videoEstimate = estimateFormatSize(format, durationSeconds)
-                val hasAudio = format.acodec != null && format.acodec != "none"
-                val selectorAndSize = when {
-                    hasAudio -> Triple(format.formatId!!, videoEstimate.bytes, videoEstimate.approximate || videoEstimate.bytes == 0L)
-                    smallestAudio != null -> Triple(
-                        "${format.formatId}+${smallestAudio.first.formatId}",
-                        videoEstimate.bytes + smallestAudio.second.bytes,
-                        videoEstimate.approximate || smallestAudio.second.approximate || videoEstimate.bytes == 0L
+                val size = estimated(format)
+                when {
+                    // Progressive/muxed formats are downloaded as-is, including WebM.
+                    format.formatId.startsWith("m:") -> QualityChoice(
+                        height,
+                        "${height}p",
+                        format.formatId,
+                        size.bytes,
+                        size.approximate
                     )
-                    audioFormats.isNotEmpty() -> Triple(
-                        "${format.formatId}+bestaudio",
-                        0L,
-                        true
-                    )
-                    else -> return@mapNotNull null
+
+                    // Adaptive MP4 video-only streams require a compatible audio stream.
+                    format.formatId.startsWith("v:") &&
+                        format.suffix.lowercase() in setOf("mp4", "m4v") -> {
+                        val audio = compatibleMuxAudio ?: return@mapNotNull null
+                        QualityChoice(
+                            height,
+                            "${height}p",
+                            format.formatId + "+" + audio.first.formatId,
+                            size.bytes + audio.second.bytes,
+                            size.approximate || audio.second.approximate ||
+                                size.bytes <= 0L || audio.second.bytes <= 0L
+                        )
+                    }
+
+                    format.formatId.startsWith("v:") &&
+                        format.suffix.lowercase() == "webm" &&
+                        (format.vcodec.orEmpty().contains("vp8", ignoreCase = true) ||
+                            format.vcodec.orEmpty().contains("vp9", ignoreCase = true)) -> {
+                        val audio = compatibleWebmAudio ?: return@mapNotNull null
+                        QualityChoice(
+                            height,
+                            "${height}p",
+                            format.formatId + "+" + audio.first.formatId,
+                            size.bytes + audio.second.bytes,
+                            size.approximate || audio.second.approximate ||
+                                size.bytes <= 0L || audio.second.bytes <= 0L
+                        )
+                    }
+                    else -> null
                 }
-                QualityChoice(height, "${height}p", selectorAndSize.first, selectorAndSize.second, selectorAndSize.third)
             }
             .distinctBy { it.formatSelector }
-            .sortedWith(compareBy<QualityChoice> { if (it.estimatedBytes > 0L) 0 else 1 }.thenBy { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE })
+            // Important: do not deduplicate by file size. Different YouTube itags
+            // can legitimately report equal/rounded sizes; removing them hid formats.
+            .sortedWith(
+                compareBy<QualityChoice> {
+                    if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE
+                }.thenBy { it.formatSelector }
+            )
+            .toList()
 
-        val selected = when {
-            candidates.size <= 3 -> candidates.sortedByDescending { if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MIN_VALUE }
-            else -> listOf(candidates.last(), candidates[candidates.size / 2], candidates.first()).distinctBy { it.formatSelector }
+        // Show one real option per resolution: the smallest available complete
+        // download (including its compatible audio stream when muxing is required).
+        candidates.minWithOrNull(
+            compareBy<QualityChoice> {
+                if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE
+            }.thenBy { it.formatSelector }
+        )?.let { smallest ->
+            result += smallest.copy(label = "${height}p")
         }
+    }
 
-        selected.forEachIndexed { index, choice ->
-            val tier = when {
-                selected.size == 1 -> "Available"
-                selected.size == 2 && index == 0 -> "High"
-                selected.size == 2 -> "Low"
-                index == 0 -> "High"
-                index == 1 -> "Moderate"
-                else -> "Low"
-            }
-            result += choice.copy(label = "${height}p • $tier")
-        }
+    smallestAudio?.let { (format, size) ->
+        result += QualityChoice(
+            0,
+            "Audio • Smallest",
+            format.formatId,
+            size.bytes,
+            size.approximate
+        )
     }
     return result
 }
 
-private fun estimateFormatSize(format: VideoFormat, durationSeconds: Long): FormatSizeEstimate {
-    val exactSize = format.fileSize.takeIf { it > 0 } ?: format.fileSizeApproximate.takeIf { it > 0 }
-    if (exactSize != null) return FormatSizeEstimate(exactSize, false)
+private fun estimateFormatSize(format: NativeVideoFormat, durationSeconds: Long): FormatSizeEstimate {
+    if (format.fileSize > 0L) return FormatSizeEstimate(format.fileSize, false)
+    if (format.fileSizeApproximate > 0L) return FormatSizeEstimate(format.fileSizeApproximate, true)
 
     val bitrateKbps = format.tbr.takeIf { it > 0 } ?: format.abr.takeIf { it > 0 }
-    if (bitrateKbps != null && durationSeconds > 0) {
-        val estimated = (bitrateKbps.toDouble() * 1000.0 / 8.0 * durationSeconds).toLong()
-        if (estimated > 0) return FormatSizeEstimate(estimated, true)
+    if (bitrateKbps != null && durationSeconds > 0L) {
+        val estimated = (bitrateKbps * 1000.0 / 8.0 * durationSeconds).toLong()
+        if (estimated > 0L) return FormatSizeEstimate(estimated, true)
     }
     return FormatSizeEstimate(0L, true)
 }
@@ -1405,13 +1764,34 @@ private fun formatSize(bytes: Long): String {    if (bytes <= 0) return "الح�
     return if (mb >= 1024) String.format(Locale.US, "%.2f GB", mb / 1024) else String.format(Locale.US, "%.1f MB", mb)
 }
 
+private fun formatElapsed(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0L)
+    val hours = safe / 3600L
+    val minutes = (safe % 3600L) / 60L
+    val remaining = safe % 60L
+    return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, remaining)
+}
+
 private fun formatDuration(seconds: Int): String {
     if (seconds <= 0) return "غير معروفة"
     return "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
-private fun friendlyError(error: Throwable): String =
-    (error.message ?: error.javaClass.simpleName).lineSequence().firstOrNull()?.take(220) ?: "خطأ غير معروف"
+private fun friendlyError(error: Throwable): String {
+    val raw = (error.message ?: error.javaClass.simpleName)
+        .lineSequence().firstOrNull().orEmpty()
+    val normalized = raw.lowercase(Locale.ROOT)
+    return when {
+        normalized.contains("age-restricted") || normalized.contains("age restricted") ||
+            normalized.contains("confirm your age") || normalized.contains("inappropriate for some users") ->
+            "هذا الفيديو مقيّد بالعمر. سيحاول التطبيق مشغّل التضمين المسموح دون حساب، لكن إذا طلبت YouTube توثيق العمر فلن يمكن تنزيله دون حساب موثّق."
+        normalized.contains("login_required") && (normalized.contains("not a bot") || normalized.contains("confirm that you're not a bot")) ->
+            "رفض YouTube الطلب مؤقتاً وطلب تأكيد أنك لست روبوتاً. جرّب لاحقاً أو بدّل الشبكة."
+        normalized.contains("login_required") ->
+            "يتطلب هذا الفيديو تسجيل الدخول إلى YouTube أو أنه غير متاح للمشاهدة العامة."
+        else -> raw.take(220).ifBlank { "خطأ غير معروف" }
+    }
+}
 
 @Composable
 private fun AnimatedStripedProgressBar(
