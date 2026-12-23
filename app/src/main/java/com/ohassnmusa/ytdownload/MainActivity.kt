@@ -188,6 +188,7 @@ private fun YTDownloadScreen() {
     val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<NativeVideoInfo, List<QualityChoice>>>() }
     val prefetchJobs = remember { mutableMapOf<String, Job>() }
     val loadingSearchResultUrls = remember { mutableStateMapOf<String, Boolean>() }
+    var preparingSearchResultTitle by remember { mutableStateOf<String?>(null) }
     val prefetchSemaphore = remember { Semaphore(3) }
     var openFormatsAfterInspect by remember { mutableStateOf(false) }
     var inspectRequestId by remember { mutableIntStateOf(0) }
@@ -576,6 +577,7 @@ private fun YTDownloadScreen() {
         }
 
         loadingSearchResultUrls[result.url] = true
+        preparingSearchResultTitle = result.title
         scope.launch {
             try {
                 // Wait for the background prefetch first instead of starting a duplicate
@@ -597,7 +599,7 @@ private fun YTDownloadScreen() {
                         "تم تجهيز التنسيقات. اختر الجودة للبدء."
                     }
                 }
-                if (prepared.second.isNotEmpty()) {
+                if (selectedVideoUrl == result.url && prepared.second.isNotEmpty()) {
                     showFormatsDialog = true
                 }
             } catch (error: Exception) {
@@ -606,6 +608,7 @@ private fun YTDownloadScreen() {
                 }
             } finally {
                 loadingSearchResultUrls.remove(result.url)
+                if (selectedVideoUrl == result.url) preparingSearchResultTitle = null
             }
         }
     }
@@ -1450,6 +1453,39 @@ private fun YTDownloadScreen() {
                             }
                         }
                     }
+                }
+                preparingSearchResultTitle?.let { preparingTitle ->
+                    AlertDialog(
+                        onDismissRequest = { },
+                        title = {
+                            Text(
+                                tr("جارٍ تجهيز الفيديو", "Preparing video"),
+                                color = foreground,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(30.dp),
+                                    color = accent,
+                                    strokeWidth = 3.dp
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(preparingTitle, color = foreground, maxLines = 2)
+                                    Text(
+                                        tr("يتم استخراج التنسيقات وروابط التحميل...", "Extracting formats and download links..."),
+                                        color = mutedText,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = { }
+                    )
                 }
                 if (showFormatsDialog && video != null) {
                     AlertDialog(
