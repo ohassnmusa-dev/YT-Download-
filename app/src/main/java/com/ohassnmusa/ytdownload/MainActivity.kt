@@ -1507,6 +1507,57 @@ private fun YTDownloadScreen() {
                                 Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                Text(tr("الفيديو", "Video"), color = accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                listOf(1080, 720, 480, 360, 240, 144).chunked(3).forEach { qualityRow ->
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        qualityRow.forEach { height ->
+                                            val choice = choices
+                                                .filter { it.height == height }
+                                                .minWithOrNull(
+                                                    compareBy<QualityChoice> {
+                                                        if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE
+                                                    }.thenBy { it.formatSelector }
+                                                )
+                                            Button(
+                                                onClick = {
+                                                    choice?.let {
+                                                        showFormatsDialog = false
+                                                        startDownload(it)
+                                                    }
+                                                },
+                                                enabled = choice != null,
+                                                modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = 3.dp, vertical = 12.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = panelColor,
+                                                    disabledContainerColor = panelColor.copy(alpha = 0.35f),
+                                                    disabledContentColor = mutedText
+                                                )
+                                            ) {
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    Text(
+                                                        "${height}p",
+                                                        color = if (choice != null) foreground else mutedText,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1
+                                                    )
+                                                    Text(
+                                                        choice?.let { (if (it.approximateSize) "~" else "") + formatSize(it.estimatedBytes) }
+                                                            ?: tr("غير متاح", "Unavailable"),
+                                                        color = mutedText,
+                                                        fontSize = 9.sp,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Text(tr("الصوت", "Audio"), color = accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 val audioChoice = choices.firstOrNull { it.height == 0 }
                                 Button(
@@ -1518,10 +1569,10 @@ private fun YTDownloadScreen() {
                                     },
                                     enabled = audioChoice != null,
                                     modifier = Modifier.fillMaxWidth(),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = panelColor,
-                                        disabledContainerColor = panelColor.copy(alpha = 0.45f),
+                                        disabledContainerColor = panelColor.copy(alpha = 0.35f),
                                         disabledContentColor = mutedText
                                     )
                                 ) {
@@ -1530,65 +1581,13 @@ private fun YTDownloadScreen() {
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(tr("أصغر تنسيق", "Smallest format"), color = if (audioChoice != null) foreground else mutedText, fontWeight = FontWeight.SemiBold)
+                                        Text(tr("أصغر تنسيق صوتي", "Smallest audio format"), color = if (audioChoice != null) foreground else mutedText, fontWeight = FontWeight.SemiBold)
                                         Text(
                                             audioChoice?.let { (if (it.approximateSize) "~" else "") + formatSize(it.estimatedBytes) }
                                                 ?: tr("غير متاح", "Unavailable"),
                                             color = mutedText,
                                             fontSize = 11.sp
                                         )
-                                    }
-                                }
-
-                                Text(tr("الفيديو", "Video"), color = accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                listOf(1080, 720, 480, 360, 240, 144).forEach { height ->
-                                    val rowChoices = choices.filter { it.height == height }
-                                    val high = rowChoices.firstOrNull { it.label.endsWith("• High") }
-                                    val moderate = rowChoices.firstOrNull { it.label.endsWith("• Moderate") }
-                                    val low = rowChoices.firstOrNull { it.label.endsWith("• Low") }
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text("${height}p", color = accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            listOf(
-                                                "High" to high,
-                                                "Moderate" to moderate,
-                                                "Low" to low
-                                            ).forEach { (tier, choice) ->
-                                                Button(
-                                                    onClick = {
-                                                        choice?.let {
-                                                            showFormatsDialog = false
-                                                            startDownload(it)
-                                                        }
-                                                    },
-                                                    enabled = choice != null,
-                                                    modifier = Modifier.weight(1f),
-                                                    contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = panelColor,
-                                                        disabledContainerColor = panelColor.copy(alpha = 0.35f),
-                                                        disabledContentColor = mutedText
-                                                    )
-                                                ) {
-                                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                                        Text(
-                                                            tier,
-                                                            color = if (choice != null) foreground else mutedText,
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            maxLines = 1
-                                                        )
-                                                        Text(
-                                                            choice?.let { (if (it.approximateSize) "~" else "") + formatSize(it.estimatedBytes) }
-                                                                ?: tr("غير متاح", "Unavailable"),
-                                                            color = mutedText,
-                                                            fontSize = 8.sp,
-                                                            maxLines = 1
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -1725,23 +1724,14 @@ private fun buildSmallestChoices(info: NativeVideoInfo): List<QualityChoice> {
             )
             .toList()
 
-        // Select three genuinely distinct stream choices where available.
-        // Never clone one stream merely to fill High / Moderate / Low.
-        val selected = when {
-            candidates.isEmpty() -> emptyList()
-            candidates.size == 1 -> listOf("High" to candidates.last())
-            candidates.size == 2 -> listOf(
-                "High" to candidates.last(),
-                "Low" to candidates.first()
-            )
-            else -> listOf(
-                "High" to candidates.last(),
-                "Moderate" to candidates[candidates.size / 2],
-                "Low" to candidates.first()
-            )
-        }
-        selected.forEach { (tier, choice) ->
-            result += choice.copy(label = "${height}p • $tier")
+        // Show one real option per resolution: the smallest available complete
+        // download (including its compatible audio stream when muxing is required).
+        candidates.minWithOrNull(
+            compareBy<QualityChoice> {
+                if (it.estimatedBytes > 0L) it.estimatedBytes else Long.MAX_VALUE
+            }.thenBy { it.formatSelector }
+        )?.let { smallest ->
+            result += smallest.copy(label = "${height}p")
         }
     }
 
