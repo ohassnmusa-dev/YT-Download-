@@ -27,9 +27,16 @@ import java.nio.ByteBuffer
  */
 internal object NewPipeNativeDownloader {
     private val mediaClient by lazy {
+        // Keep enough HTTP slots per CDN host for the ranged workers below.
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 16
+            maxRequestsPerHost = 10
+        }
         OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES))
             .connectTimeout(18, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .cookieJar(YouTubeCookieStore.cookieJar)
             .followRedirects(true)
@@ -312,10 +319,11 @@ internal object NewPipeNativeDownloader {
             }
         }
 
-        // Four independently ranged requests are used only for sufficiently large files
-        // and only when the server explicitly confirms byte-range support.
-        if (supportsRanges && totalBytes >= 16L * 1024L * 1024L) {
-            val workerCount = 4
+        // Use adaptive multi-connection transfer for medium and large files.
+        // Eight ranges can overcome per-connection CDN throttling while keeping
+        // a conservative fallback for servers that reject or mishandle Range.
+        if (supportsRanges && totalBytes >= 8L * 1024L * 1024L) {
+            val workerCount = 8
             val chunkSize = (totalBytes + workerCount - 1) / workerCount
             val chunks = (0 until workerCount).mapNotNull { index ->
                 val from = index * chunkSize
@@ -386,7 +394,7 @@ internal object NewPipeNativeDownloader {
                                                         lastProgress = pct
                                                         val speed = transferSpeed(now, transferStartedAt, initialBytes)
                                                         val eta = transferEta(totalBytes, now, speed)
-                                                        onProgress(pct, eta, transferLine(now, totalBytes, speed, 4))
+                                                        onProgress(pct, eta, transferLine(now, totalBytes, speed, workerCount))
                                                     }
                                                 }
                                             }
