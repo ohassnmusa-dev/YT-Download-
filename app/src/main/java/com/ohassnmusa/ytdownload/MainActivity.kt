@@ -187,6 +187,7 @@ private fun YTDownloadScreen() {
     val newPipeRefreshJobs = remember { mutableMapOf<String, Job>() }
     val prefetchedVideoInfo = remember { mutableStateMapOf<String, Pair<NativeVideoInfo, List<QualityChoice>>>() }
     val prefetchJobs = remember { mutableMapOf<String, Job>() }
+    val loadingSearchResultUrls = remember { mutableStateMapOf<String, Boolean>() }
     val prefetchSemaphore = remember { Semaphore(3) }
     var openFormatsAfterInspect by remember { mutableStateOf(false) }
     var inspectRequestId by remember { mutableIntStateOf(0) }
@@ -544,6 +545,71 @@ private fun YTDownloadScreen() {
         newPipeRefreshJobs[videoUrl] = job
     }
 
+    /**
+     * Opens a search result's format picker without clearing the current search list.
+     * Each row has its own loading indicator, so tapping one download icon does not block
+     * or visually replace the other search results.
+     */
+    fun prepareSearchResultForDownload(result: VideoSearchResult) {
+        if (loadingSearchResultUrls[result.url] == true) return
+        url = result.url
+        selectedVideoUrl = result.url
+        val immediateMetadata = YoutubeLinkRefresher.cached(result.url)
+            ?: VideoResCacheInfo(
+                result.url, result.title, result.uploader, result.thumbnail,
+                result.duration, System.currentTimeMillis()
+            )
+        refinedVideoMetadata = immediateMetadata
+        refreshNewPipeMetadata(result.url, immediateMetadata)
+
+        val alreadyPrepared = prefetchedVideoInfo[result.url]
+        if (alreadyPrepared != null) {
+            video = alreadyPrepared.first
+            choices = alreadyPrepared.second
+            status = if (alreadyPrepared.second.isEmpty()) {
+                "لم تتوفر تنسيقات قابلة للتنزيل لهذا الفيديو."
+            } else {
+                "اختر الجودة المطلوبة لهذا الفيديو."
+            }
+            showFormatsDialog = alreadyPrepared.second.isNotEmpty()
+            return
+        }
+
+        loadingSearchResultUrls[result.url] = true
+        scope.launch {
+            try {
+                // Wait for the background prefetch first instead of starting a duplicate
+                // NewPipe extraction request for the same search result.
+                prefetchJobs[result.url]?.join()
+                val prepared = prefetchedVideoInfo[result.url]
+                    ?: withContext(Dispatchers.IO) {
+                        NewPipeExtractorEngine.extractVideoInfo(result.url).let { info ->
+                            info to buildSmallestChoices(info)
+                        }
+                    }
+                prefetchedVideoInfo[result.url] = prepared
+                if (selectedVideoUrl == result.url) {
+                    video = prepared.first
+                    choices = prepared.second
+                    status = if (prepared.second.isEmpty()) {
+                        "لم تتوفر تنسيقات قابلة للتنزيل لهذا الفيديو."
+                    } else {
+                        "تم تجهيز التنسيقات. اختر الجودة للبدء."
+                    }
+                }
+                if (prepared.second.isNotEmpty()) {
+                    showFormatsDialog = true
+                }
+            } catch (error: Exception) {
+                if (selectedVideoUrl == result.url) {
+                    status = "تعذر تجهيز التنسيقات: ${friendlyError(error)}"
+                }
+            } finally {
+                loadingSearchResultUrls.remove(result.url)
+            }
+        }
+    }
+
     fun inspectVideo(input: String = url, showFormatsOnComplete: Boolean = false) {
         val queryOrUrl = input.trim()
         val normalizedYoutubeUrl = normalizeYouTubeVideoUrl(queryOrUrl)
@@ -876,53 +942,69 @@ private fun YTDownloadScreen() {
                             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 searchResults.forEach { result ->
                                     Card(
-                                        modifier = Modifier.fillMaxWidth().clickable {
-                                            url = result.url
-                                            val immediateMetadata = YoutubeLinkRefresher.cached(result.url)
-                                                ?: VideoResCacheInfo(result.url, result.title, result.uploader, result.thumbnail, result.duration, System.currentTimeMillis())
-                                            refinedVideoMetadata = immediateMetadata
-                                            refreshNewPipeMetadata(result.url, immediateMetadata)
-                                            val cached = prefetchedVideoInfo[result.url]
-                                            if (cached != null) {                                                video = cached.first
-                                                choices = cached.second
-                                                openFormatsAfterInspect = false
-                                                showFormatsDialog = cached.second.isNotEmpty()
-                                                status = "تم تجهيز الفيديو مسبقاً. اختر الجودة."
-                                            } else {
-                                                busy = true
-                                                status = "جارٍ إكمال تجهيز بيانات هذه النتيجة..."
-                                                scope.launch {
-                                                    prefetchJobs[result.url]?.join()
-                                                    val prepared = prefetchedVideoInfo[result.url]
-                                                    if (prepared != null) {
-                                                        video = prepared.first
-                                                        choices = prepared.second
-                                                        showFormatsDialog = prepared.second.isNotEmpty()
-                                                        status = "تم تجهيز الفيديو مسبقاً. اختر الجودة."
-                                                        busy = false
-                                                    } else {
-                                                        inspectVideo(result.url, true)
-                                                    }
-                                                }
-                                            }
-                                        },
                                         colors = CardDefaults.cardColors(containerColor = panelColor),
                                         shape = RoundedCornerShape(16.dp)
                                     ) {
-                                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .clickable { prepareSearchResultForDownload(result) }
+                                                .padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             if (!result.thumbnail.isNullOrBlank()) {
-                                                AsyncImage(model = result.thumbnail, contentDescription = null, modifier = Modifier.size(112.dp, 72.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                                                AsyncImage(
+                                                    model = result.thumbnail,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(112.dp, 72.dp),
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                                )
                                             } else {
-                                                Box(Modifier.size(112.dp, 72.dp).background(pageBackground), contentAlignment = Alignment.Center) {
+                                                Box(
+                                                    Modifier.size(112.dp, 72.dp).background(pageBackground),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
                                                     Icon(Icons.Default.VideoLibrary, null, tint = accent)
                                                 }
                                             }
                                             Spacer(Modifier.width(10.dp))
-                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                Text(result.title, color = foreground, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                                                if (result.uploader.isNotBlank()) Text(result.uploader, color = mutedText, fontSize = 11.sp, maxLines = 1)
-                                                if (result.duration > 0) Text(formatDuration(result.duration), color = mutedText, fontSize = 10.sp)
-                                                Text(tr("اختيار وتحميل", "Select & download"), color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            Column(
+                                                Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Text(
+                                                    result.title,
+                                                    color = foreground,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2
+                                                )
+                                                if (result.uploader.isNotBlank()) {
+                                                    Text(result.uploader, color = mutedText, fontSize = 11.sp, maxLines = 1)
+                                                }
+                                                if (result.duration > 0) {
+                                                    Text(formatDuration(result.duration), color = mutedText, fontSize = 10.sp)
+                                                }
+                                            }
+                                            Spacer(Modifier.width(4.dp))
+                                            IconButton(
+                                                onClick = { prepareSearchResultForDownload(result) },
+                                                enabled = loadingSearchResultUrls[result.url] != true,
+                                                modifier = Modifier.size(42.dp)
+                                            ) {
+                                                if (loadingSearchResultUrls[result.url] == true) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(22.dp),
+                                                        color = accent,
+                                                        strokeWidth = 2.5.dp
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        Icons.Default.Download,
+                                                        contentDescription = tr("تنزيل هذا الفيديو", "Download this video"),
+                                                        tint = accent,
+                                                        modifier = Modifier.size(27.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
